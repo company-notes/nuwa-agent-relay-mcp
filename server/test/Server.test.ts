@@ -586,6 +586,9 @@ test('expired or replaced Runtime cannot create a Relay message', async () => {
     });
 
     assert.equal(rejected.result.isError, true);
+    const diagnostic = JSON.parse(rejected.result.content[0].text);
+    assert.equal(typeof diagnostic.code, 'string');
+    assert.equal(typeof diagnostic.status, 'number');
     assert.equal(scenario.calls.length, 0);
     assert.equal(scenario.relayLeaseChecks, 1);
   } finally {

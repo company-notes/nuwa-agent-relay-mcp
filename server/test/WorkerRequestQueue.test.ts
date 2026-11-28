@@ -37,6 +37,7 @@ test('a slow Studio accepts a bounded FIFO of callers without mixing results', a
     const id = 'job-' + index;
     return { id, result: scenario.enqueue(id) };
   });
+
   const overflow = await scenario.enqueue('overflow');
   assert.deepEqual(overflow, { error: 'Worker request queue is full; request was not dispatched.', status: 429 });
 
@@ -46,6 +47,7 @@ test('a slow Studio accepts a bounded FIFO of callers without mixing results', a
   for (const entry of waiting) {
     scenario.dispatch(entry.id);
     assert.equal(scenario.queue.matches('job-a'), false, 'A late first result cannot satisfy a later caller.');
+
     scenario.queue.complete(entry.id);
     assert.deepEqual(await entry.result, { result: entry.id });
   }
@@ -64,6 +66,7 @@ test('a caller whose queue deadline expires is never sent to Studio', async (con
   assert.deepEqual(await waiting, {
     error: 'Worker request queue timed out; request was not dispatched.', status: 504,
   });
+
   assert.equal(scenario.queue.matches('slow-job'), true);
 
   scenario.queue.complete('completed');
@@ -85,9 +88,11 @@ test('a lost execution result is not replayed and undispatched callers are relea
     error: 'Worker response timed out; execution outcome is unknown. Check existing jobs and reuse the original requestId.',
     status: 504,
   });
+
   assert.deepEqual(await queued, {
     error: 'Studio disconnected; queued request was not dispatched.', status: 503,
   });
+
   assert.equal(scenario.disconnects, 1);
   assert.equal(scenario.queue.matches('start-job'), false);
   assert.equal(scenario.queue.dispatch(() => true), null);
@@ -106,6 +111,7 @@ test('when Studio does not reconnect, waiting callers know nothing was dispatche
   scenario.advance(WorkerRequestQueue.reconnectTimeout);
   assert.deepEqual(await first, { error: 'Studio did not reconnect; request was not dispatched.', status: 503 });
   assert.deepEqual(await queued, { error: 'Studio disconnected; queued request was not dispatched.', status: 503 });
+
   assert.equal(scenario.disconnects, 1);
   assert.equal(scenario.queue.hasActive, false);
 });
@@ -119,6 +125,7 @@ test('revoking access distinguishes an in-flight dispatch from a queued dispatch
   scenario.queue.revoke();
   assert.deepEqual(await first, { error: 'Device revoked; execution outcome is unknown.', status: 409 });
   assert.deepEqual(await next, { error: 'Device revoked before dispatch.', status: 409 });
+
   assert.equal(scenario.queue.dispatch(() => true), null);
   assert.equal(scenario.queue.matches('first-job'), false);
 });

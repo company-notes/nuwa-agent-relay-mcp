@@ -10,7 +10,7 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
   private route = '';
   static readonly assistantIdentity = { type: 'bot', platform: 'rakazo', botId: 'test-bot' };
   private readonly routedStarts: unknown[] = [];
-  private readonly tools = ['fleet_status', 'work_list', 'work_start', 'work_status', 'work_continue',
+  private readonly tools = ['fleet_status', 'work_list', 'work_start', 'work_status', 'work_messages', 'work_continue',
     'worker_notification_status'].map((name) => {
     const identityRequired = provider.identityTools.includes(name);
     const properties = name === 'worker_notification_status'
@@ -94,6 +94,9 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
       case 'work_status':
         data = { jobId: args.jobId, messages: this.jobs.get(args.jobId) };
         break;
+      case 'work_messages':
+        data = { messages: this.jobs.get(args.jobId) };
+        break;
       case 'work_list':
         data = { jobs: [...this.jobs.keys()] };
         break;
@@ -139,6 +142,38 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
     assert.equal(response.result.isError, undefined);
 
     return JSON.parse(response.result.content[0].text);
+  }
+
+  async verifyParallelReads(jobID: string, expected: string[]) {
+    const poll = this.studio('poll', { tools: this.tools });
+    await this.waitForOnline();
+
+    const status = this.base.tool('work_status', { jobId: jobID });
+    const first = await poll;
+    const arrived = this.waitForNextCall();
+    const messages = this.base.tool('work_messages', { jobId: jobID });
+    await arrived;
+
+    await this.respond(Promise.resolve(first));
+    const statusResult = await status;
+    assert.equal(statusResult.result.isError, undefined);
+    assert.deepEqual(JSON.parse(statusResult.result.content[0].text), { jobId: jobID, messages: expected });
+
+    const nextPoll = this.studio('poll', { tools: this.tools });
+    try {
+      const [result] = await Promise.all([
+        messages.then((response) => {
+          assert.equal(response.result.isError, undefined, response.result.content[0].text);
+          return JSON.parse(response.result.content[0].text);
+        }),
+        this.respond(nextPoll),
+      ]);
+
+      assert.deepEqual(result, { messages: expected });
+    } finally {
+      await this.studio('revoke');
+      await nextPoll;
+    }
   }
 
   async verifyNotificationFlow() {
@@ -205,6 +240,22 @@ test('a paired remote assistant discovers, starts and continues a local job', as
     assert.deepEqual(status.messages, ['Build a marketing tracker.', 'Add monthly ROAS.']);
     assert.deepEqual(await scenario.call('work_list', {}), { jobs: [jobID] });
     await scenario.verifyRevocation();
+  } finally {
+    scenario.close();
+  }
+});
+
+test('a paired assistant can read status and messages of a job in parallel', async () => {
+  const scenario = new WorkerDeviceScenario();
+
+  try {
+    await scenario.pair();
+    const task = 'Build a daily walking tracker.';
+    const started = await scenario.call('work_start', {
+      requestId: 'walking-start', task, assistantIdentity: WorkerDeviceScenario.assistantIdentity,
+    });
+
+    await scenario.verifyParallelReads(started.job.jobId, [task]);
   } finally {
     scenario.close();
   }

@@ -1,5 +1,6 @@
 import { Logger } from './Logger';
 import { WorkerBridgeProtocol as Protocol, type WorkerPrincipal, type WorkerRequest, type WorkerTool } from './WorkerBridgeProtocol';
+import { WorkerRequestQueue } from './WorkerRequestQueue';
 
 type PendingPair = { organizationID: string; remoteGrant: string; digest: string; expiresAt: number };
 type PairedDevice = { organizationID: string; remoteGrant: string; studioGrant: string };
@@ -16,12 +17,6 @@ interface ChannelStorage extends ChannelTransaction {
 }
 
 type WaitingStudio = { finish: (response: Response) => void; timer: ReturnType<typeof setTimeout> };
-type ActiveCall = {
-  request: WorkerRequest;
-  finish: (response: Response) => void;
-  timer: ReturnType<typeof setTimeout>;
-  dispatched: boolean;
-};
 
 /** One isolated OAuth grant's device binding and live, non-replayed request channel. */
 export class WorkerBridgeChannel {
@@ -29,7 +24,7 @@ export class WorkerBridgeChannel {
   private catalog: WorkerTool[] = [];
   private lastSeen = 0;
   private waiting?: WaitingStudio;
-  private active?: ActiveCall;
+  private readonly requests = new WorkerRequestQueue(() => this.markOffline());
 
   constructor(private readonly state: { storage: ChannelStorage }) {}
 
@@ -93,52 +88,31 @@ export class WorkerBridgeChannel {
     });
   }
 
+  private markOffline(): void {
+    this.lastSeen = 0;
+    this.catalog = [];
+  }
+
   private online(): boolean {
-    return Date.now() - this.lastSeen < 30_000;
+    return this.requests.isExecuting || Date.now() - this.lastSeen < 30_000;
   }
 
-  private finishCall(response: Response): void {
-    const active = this.active;
+  private dispatch(): Response {
+    const request = this.requests.dispatch((name) => this.catalog.some((tool) => tool.name === name));
 
-    if (!active) {
-      return;
-    }
-
-    this.active = undefined;
-    clearTimeout(active.timer);
-    active.finish(response);
-  }
-
-  private dispatch(active: ActiveCall): Response {
-    if (!this.catalog.some((tool) => tool.name === active.request.name)) {
-      this.finishCall(WorkerBridgeChannel.failure('Worker capability changed before dispatch.', 503));
-
-      return WorkerBridgeChannel.response({ request: null });
-    }
-
-    active.dispatched = true;
-    clearTimeout(active.timer);
-    active.timer = setTimeout(() => {
-      this.lastSeen = 0;
-      this.catalog = [];
-      this.finishCall(WorkerBridgeChannel.failure(
-        'Worker response timed out; execution outcome is unknown. Check existing jobs and reuse the original requestId.', 504,
-      ));
-    }, 45_000);
-
-    return WorkerBridgeChannel.response({ request: active.request });
+    return WorkerBridgeChannel.response({ request });
   }
 
   private poll(body: Record<string, unknown>): Promise<Response> | Response {
-    if (this.waiting || this.active?.dispatched) {
+    if (this.waiting || this.requests.isExecuting) {
       return WorkerBridgeChannel.failure('Another Studio exchange is active.', 409);
     }
 
     this.catalog = Protocol.catalog(body.tools);
     this.lastSeen = Date.now();
 
-    if (this.active) {
-      return this.dispatch(this.active);
+    if (this.requests.hasActive) {
+      return this.dispatch();
     }
 
     return new Promise<Response>((finish) => {
@@ -152,8 +126,8 @@ export class WorkerBridgeChannel {
   }
 
   private call(body: Record<string, unknown>): Promise<Response> | Response {
-    if (!this.online() || this.active) {
-      return WorkerBridgeChannel.failure('Studio is offline or busy. Check Worker status before retrying.', 503);
+    if (!this.online()) {
+      return WorkerBridgeChannel.failure('Studio is offline. Request was not dispatched.', 503);
     }
 
     if (!Protocol.argumentsAllowed(body.name, body.arguments) ||
@@ -165,27 +139,22 @@ export class WorkerBridgeChannel {
       requestID: crypto.randomUUID(), name: body.name as string, arguments: body.arguments,
     };
 
-    return new Promise<Response>((finish) => {
-      // Allow the next Studio poll to arrive after a completed result.
-      const timer = setTimeout(() => {
-        this.lastSeen = 0;
-        this.catalog = [];
-        this.finishCall(WorkerBridgeChannel.failure('Studio did not reconnect; request was not dispatched.', 503));
-      }, 5_000);
-      const active = { request, finish, timer, dispatched: false };
-      this.active = active;
+    const outcome = this.requests.enqueue(request);
 
-      if (this.waiting) {
-        const studio = this.waiting;
-        this.waiting = undefined;
-        clearTimeout(studio.timer);
-        studio.finish(this.dispatch(active));
-      }
-    });
+    if (this.waiting) {
+      const studio = this.waiting;
+      this.waiting = undefined;
+      clearTimeout(studio.timer);
+      studio.finish(this.dispatch());
+    }
+
+    return outcome.then((value) => 'error' in value
+      ? WorkerBridgeChannel.failure(value.error, value.status)
+      : WorkerBridgeChannel.response(value.result));
   }
 
   private result(body: Record<string, unknown>): Response {
-    if (!this.active?.dispatched || this.active.request.requestID !== body.requestID) {
+    if (!this.requests.matches(body.requestID)) {
       return WorkerBridgeChannel.failure('The request is no longer active; inspect the original job before retrying.', 409);
     }
 
@@ -194,7 +163,7 @@ export class WorkerBridgeChannel {
     }
 
     this.lastSeen = Date.now();
-    this.finishCall(WorkerBridgeChannel.response(body.result));
+    this.requests.complete(body.result);
 
     return WorkerBridgeChannel.response({ accepted: true });
   }
@@ -227,15 +196,8 @@ export class WorkerBridgeChannel {
       this.waiting = undefined;
     }
 
-    if (this.active) {
-      const message = this.active.dispatched
-        ? 'Device revoked; execution outcome is unknown.'
-        : 'Device revoked before dispatch.';
-      this.finishCall(WorkerBridgeChannel.failure(message, 409));
-    }
-
-    this.lastSeen = 0;
-    this.catalog = [];
+    this.requests.revoke();
+    this.markOffline();
 
     return WorkerBridgeChannel.response({ revoked: true });
   }

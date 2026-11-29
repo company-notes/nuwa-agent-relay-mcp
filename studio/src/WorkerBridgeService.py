@@ -36,9 +36,15 @@ class WorkerBridgeService:
         self.config.writePrivate(path, {"route": route})
 
     def pairedRoute(self) -> str | None:
+        path = self.config.workerBridgePath()
+        if not path.is_file():
+            return None
+
         try:
-            return json.loads(self.config.workerBridgePath().read_text(encoding="utf-8"))["route"]
+            return json.loads(path.read_text(encoding="utf-8"))["route"]
         except FileNotFoundError:
+            # An explicit revocation may remove the snapshot between check and read.
+            logger.debug("Worker pairing removed during snapshot.")
             return None
 
     def route(self) -> str:

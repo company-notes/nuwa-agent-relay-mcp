@@ -8,7 +8,7 @@ from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
-from threading import Thread
+from threading import Event, Thread
 from uuid import uuid4
 
 import httpx
@@ -565,3 +565,64 @@ def test_owner_reopens_abandoned_authorization_and_registers_another_assistant(t
             assert len(local.connectionRoutes) == 2, "Each assistant must have its own registered receiver."
         finally:
             browser.close()
+
+
+class PausedPairingScenario(RemoteWorkerScenario):
+    """Hold the external pairing response while another owner submits a form."""
+
+    def __init__(self):
+        self.pairEntered = Event()
+        self.releasePair = Event()
+        self.pairCount = 0
+        super().__init__()
+
+    def handle(self, request):
+        response = super().handle(request)
+
+        if request.url.path.endswith("/pair"):
+            self.pairCount += 1
+            self.pairEntered.set()
+            assert self.releasePair.wait(timeout=10), "The test must release the pending pairing response."
+
+        return response
+
+
+def test_concurrent_authorization_submissions_report_busy_without_replacing_the_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
+    remote = PausedPairingScenario()
+
+    with WorkerScenario() as local, ThreadPoolExecutor(max_workers=1) as executor:
+        service = WorkerBridgeService(LocalConfig(), remote.client, local.provider)
+        startup = PairingStartup(service)
+        credentials = PairingCredentials(remote.OAUTH)
+        firstPage = WorkerPairPage(service, credentials, startup)
+        secondPage = WorkerPairPage(service, credentials, startup)
+        fields = {"code": remote.CODE, "consent": "yes",
+                  "url": "https://receiver.invalid/webhook", "secret": "local-test-key",
+                  "header": "Authorization", "assistantIdentity": json.dumps(local.IDENTITY)}
+        secondFields = {**fields, "assistantIdentity": json.dumps({**local.IDENTITY, "botId": "second-test-bot"})}
+
+        with PairingBrowser(firstPage) as first, PairingBrowser(secondPage) as second:
+            assert first.client.get(first.url).status_code == 200
+            assert second.client.get(second.url).status_code == 200
+
+            pending = executor.submit(first.submit, fields)
+
+            try:
+                assert remote.pairEntered.wait(timeout=5), "The first authorization must reach the external pairing boundary."
+                busy = second.submit(secondFields)
+                assert "Another authorization is being submitted" in busy.text
+                assert not LocalConfig.workerBridgePath().exists()
+                assert startup.started == 0
+            finally:
+                remote.releasePair.set()
+
+            assert "Studio connection authorized" in pending.result(timeout=10).text
+            assert second.client.get(second.url).status_code == 200
+            del secondFields["code"]
+
+            assert "Studio connection authorized" in second.submit(secondFields).text
+            assert remote.pairCount == 1
+            assert service.route() == remote.ROUTE
+            assert startup.started == 2
+            assert len(local.connectionRoutes) == 2

@@ -113,6 +113,20 @@ class TestWindowsSetup:
         pytest.fail("The registered Worker task did not start and reach its exchange loop")
 
     @classmethod
+    def waitForNativeInbox(cls, manager):
+        deadline = time.monotonic() + 45
+        log = LocalConfig.configDir() / "worker-native-inbox.log"
+
+        while time.monotonic() < deadline:
+            if manager.status() == WorkerTaskState.RUNNING and log.is_file():
+                if "T3 native Inbox service started." in log.read_text(encoding="utf-8"):
+                    return
+
+            time.sleep(0.25)
+
+        pytest.fail("The independent native Inbox task did not start.")
+
+    @classmethod
     def waitForUninstall(cls, executable, uninstaller):
         deadline = time.monotonic() + 60
 
@@ -156,7 +170,7 @@ class TestWindowsSetup:
         assert executable.is_file()
         assert worker.is_file()
         assert manager.status() == WorkerTaskState.READY
-        assert nativeManager.status() == WorkerTaskState.RUNNING
+        self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
 
         # A GUI-subsystem binary starts without allocating a console, and an
@@ -200,6 +214,7 @@ class TestWindowsSetup:
         # Retry the same installer after the running MCP has closed normally.
         profile.run(str(setup), "/S", f"/D={destination}", timeout=300)
         self.waitForWorker(manager, workerLog)
+        self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
         assert self.registration()["DisplayVersion"] == expectedVersion
         assert Path(profile.servers()["nuwa-agent-relay-studio"]["command"]) == executable

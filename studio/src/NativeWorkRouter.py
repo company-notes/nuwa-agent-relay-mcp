@@ -118,11 +118,15 @@ class NativeWorkRouter(Middleware):
         if identity.mode == "grok-build":
             return
 
+        current = self.receivers.get(identity)
         if t3Target is not None:
+            if current:
+                await asyncio.to_thread(current.stop)
+                self.receivers.pop(identity)
+
             await asyncio.to_thread(self.t3Registration.register, t3Target, sessionID, self.remote.origin)
             return
 
-        current = self.receivers.get(identity)
         if current and current.sessionID == sessionID:
             return
 

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -388,7 +389,9 @@ class TestNativeWork:
                                   httpx.MockTransport(service.handle), streamConnector=service.connect)
         config = LocalConfig()
         monkeypatch.setattr("psutil.Process.environ", lambda self: {"T3CODE_THREAD_ID": appThreadID})
-        monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / "t3.exe") if name == "t3" else None)
+        which = shutil.which
+        monkeypatch.setattr("shutil.which", lambda name, *args, **kwargs: str(tmp_path / "t3.exe")
+                            if name == "t3" else which(name, *args, **kwargs))
         registry = T3WorkRegistry(config)
         boundary = T3CLI(appThreadID, peer)
 

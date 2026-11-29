@@ -1,10 +1,9 @@
 """Private routing registrations for T3 application threads, independent of provider processes."""
 
 import json
-import os
 import re
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 from filelock import FileLock
@@ -43,6 +42,17 @@ class T3WorkBinding:
     def __post_init__(self):
         NativeWorkIdentity.canonicalID(self.sessionID)
 
+    @classmethod
+    def fromJSON(cls, value: dict):
+        target = value["target"]
+        return cls(T3WorkTarget(target["native_id"], target["thread_id"], target["executable"], target["home"]),
+                   value["session_id"], value["origin"])
+
+    def toJSON(self) -> dict:
+        return {"target": {"native_id": self.target.nativeID, "thread_id": self.target.threadID,
+                           "executable": self.target.executable, "home": self.target.home},
+                "session_id": self.sessionID, "origin": self.origin}
+
     @property
     def identity(self):
         return NativeWorkIdentity("claude-code", self.target.nativeID)
@@ -69,11 +79,12 @@ class T3WorkRegistry:
         if not self.path.is_file():
             return {}
 
-        values = json.loads(self.path.read_text(encoding="utf-8"))
+        values = json.loads(self.path.read_text(encoding="utf-8"))["bindings"]
         bindings = {}
         for value in values:
-            binding = T3WorkBinding(T3WorkTarget(**value["target"]), value["sessionID"],
-                                    self.config.remoteMCPOrigin(value["origin"]))
+            binding = T3WorkBinding.fromJSON(value)
+            if self.config.remoteMCPOrigin(binding.origin) != binding.origin:
+                raise T3BindingError("Invalid native T3 MCP origin.")
             nativeID = binding.target.nativeID
             if nativeID in bindings:
                 raise T3BindingError("Duplicate native T3 binding.")
@@ -87,7 +98,7 @@ class T3WorkRegistry:
         return bindings
 
     def _save(self, bindings):
-        self.config.writePrivate(self.path, [asdict(binding) for binding in bindings.values()])
+        self.config.writePrivate(self.path, {"bindings": [binding.toJSON() for binding in bindings.values()]})
 
     def register(self, binding: T3WorkBinding) -> None:
         nativeID = binding.target.nativeID

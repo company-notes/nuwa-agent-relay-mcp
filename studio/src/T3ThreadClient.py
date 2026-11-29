@@ -26,9 +26,11 @@ class T3ThreadClient:
         if self.target.home is not None:
             environment["T3CODE_HOME"] = self.target.home
 
+        stdin = {"stdin": subprocess.DEVNULL} if message is None else {"input": message}
+
         return self.runner(
             [self.target.executable, "thread", operation, self.target.threadID, *arguments, "--json"],
-            input=message, text=True, encoding="utf-8", errors="strict",
+            **stdin, text=True, encoding="utf-8", errors="strict",
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.TIMEOUT, check=False,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
@@ -83,7 +85,14 @@ class T3WorkRegistration:
         self.clientFactory = clientFactory
 
     def prepare(self, identity) -> T3WorkTarget | None:
-        if identity.mode != "claude-code" or "T3CODE_THREAD_ID" not in os.environ:
+        if identity.mode != "claude-code":
+            return None
+
+        previous = self.registry.bindings().get(identity.nativeID)
+        if "T3CODE_THREAD_ID" not in os.environ:
+            if previous:
+                raise T3BindingError("The previously registered T3 Thread is not present in this Claude host.")
+
             return None
 
         host = ClaudeHost.current(identity.nativeID)
@@ -98,6 +107,9 @@ class T3WorkRegistration:
 
         target = T3WorkTarget(identity.nativeID, threadID, str(Path(executable).absolute()),
                               environment.get("T3CODE_HOME"))
+        if previous and previous.target.threadID != target.threadID:
+            raise T3BindingError("The verified T3 Thread differs from this work's registered route.")
+
         self.clientFactory(target).verify()
 
         return target

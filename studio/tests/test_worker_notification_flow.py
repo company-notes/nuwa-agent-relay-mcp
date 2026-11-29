@@ -160,6 +160,15 @@ class WorkerNotificationFlow:
 
         return result
 
+    def _exchangeParallel(self, calls):
+        with ThreadPoolExecutor(max_workers=len(calls)) as assistants:
+            requests = [assistants.submit(self._tool, name, arguments) for name, arguments in calls]
+
+            for _ in requests:
+                self.service.exchange(self.service.route())
+
+            return [request.result(timeout=60) for request in requests]
+
     def _reject(self, name, arguments, reachesStudio=False):
         pending = self.executor.submit(self.service.exchange, self.service.route()) if reachesStudio else None
         self._rpc("tools/call", {"name": name, "arguments": arguments}, expectError=True)
@@ -255,15 +264,21 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
 
         assert startup.started == 1
 
-    def _dispatch(self, identity, requestID):
-        result = self._exchange("work_start", {
-            "task": "Build a walking tracker", "requestId": requestID, "assistantIdentity": identity,
-        })
+    def _dispatchTogether(self):
+        identities = (self.FIRST, self.SECOND, self.MANUAL)
+        calls = [("work_start", {
+            "task": "Build a walking tracker", "requestId": "shared-first-" + str(index),
+            "assistantIdentity": identity,
+        }) for index, identity in enumerate(identities)]
 
-        assert "notificationSetupToken" not in result
-        assert "notificationRouteId" not in result
+        results = self._exchangeParallel(calls)
 
-        return result
+        for index, result in enumerate(results):
+            assert "notificationSetupToken" not in result
+            assert "notificationRouteId" not in result
+            assert result["notificationBound"] is (index != 2)
+
+        return [result["job"]["jobId"] for result in results]
 
     def run(self):
         code = self._tool("worker_provider_pair", {})["pairingCode"]
@@ -290,20 +305,21 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
 
         assert self.gateway.exchange({})["dispatches"] == []
 
-        jobs = []
-        for index, identity in enumerate((self.FIRST, self.SECOND, self.MANUAL)):
-            started = self._dispatch(identity, "shared-first-" + str(index))
-            assert started["notificationBound"] is (index != 2)
-            jobID = started["job"]["jobId"]
-            jobs.append(jobID)
+        jobs = self._dispatchTogether()
+        assert len(set(jobs)) == 3, "Concurrent callers must receive distinct Jobs."
+
+        for jobID in jobs:
             self.gateway.exchange({"jobId": jobID})
 
-        self._reject("work_continue", {
-            "jobId": jobs[0], "message": "Wrong assistant", "requestId": "wrong-assistant",
+        crossContinued = self._exchange("work_continue", {
+            "jobId": jobs[0], "message": "Add quick entry", "requestId": "cross-continue",
             "assistantIdentity": self.SECOND,
-        }, reachesStudio=True)
+        })
 
-        assert len(self.gateway.exchange({})["dispatches"]) == 3
+        assert crossContinued["job"]["jobId"] == jobs[0]
+        assert crossContinued["notificationBound"] is True
+
+        self.gateway.exchange({"jobId": jobs[0]})
 
         continued = self._exchange("work_continue", {
             "jobId": jobs[0], "message": "Add weekly goals", "requestId": "shared-continue",
@@ -318,9 +334,13 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
 
         assert [(item["event"]["jobId"], item["authorization"]) for item in completed] == [
             (jobs[0], "Bearer " + self.RECEIVER_KEY), (jobs[1], "Bearer other-test-key"),
-            (jobs[0], "Bearer " + self.RECEIVER_KEY),
+            (jobs[0], "Bearer other-test-key"), (jobs[0], "Bearer " + self.RECEIVER_KEY),
         ]
-        assert all(not {"notificationRouteId", "assistantIdentity"} & item["args"].keys() for item in snapshot["dispatches"])
+
+        dispatches = snapshot["dispatches"]
+        assert [item["name"] for item in dispatches].count("work_start") == 3
+        assert [item["args"]["jobId"] for item in dispatches if item["name"] == "work_continue"] == [jobs[0], jobs[0]]
+        assert all(not {"notificationRouteId", "assistantIdentity"} & item["args"].keys() for item in dispatches)
 
 
 @pytest.mark.skipif(not os.environ.get("NUWA_TEST_GATEWAY_ROOT"), reason="Requires pinned Gateway fixture and Node dependencies")

@@ -4,6 +4,7 @@ import { WorkerBridgeChannel } from '../src/WorkerBridgeChannel';
 /** Reuse the production Worker channel with isolated test OAuth and durable storage. */
 export class WorkerChannelScenario {
   readonly base = new RemoteMCPScenario();
+  private nextCall?: () => void;
   private readonly channels = new Map<unknown, WorkerBridgeChannel>();
 
   constructor() {
@@ -25,10 +26,28 @@ export class WorkerChannelScenario {
           this.channels.set(id, channel);
         }
 
-        return channel;
+        return {
+          fetch: (request: Request) => {
+            const response = channel.fetch(request);
+
+            if (new URL(request.url).pathname === '/call' && this.nextCall) {
+              const notify = this.nextCall;
+              this.nextCall = undefined;
+              setImmediate(notify);
+            }
+
+            return response;
+          },
+        };
       },
     };
     this.base.install();
+  }
+
+  waitForNextCall(): Promise<void> {
+    return new Promise((resolve) => {
+      this.nextCall = resolve;
+    });
   }
 
   close() {

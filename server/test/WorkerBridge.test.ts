@@ -10,7 +10,7 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
   private route = '';
   static readonly assistantIdentity = { type: 'bot', platform: 'rakazo', botId: 'test-bot' };
   private readonly routedStarts: unknown[] = [];
-  private readonly tools = ['fleet_status', 'work_list', 'work_start', 'work_status', 'work_continue',
+  private readonly tools = ['fleet_status', 'work_list', 'work_start', 'work_status', 'work_messages', 'work_continue',
     'worker_notification_status'].map((name) => {
     const identityRequired = provider.identityTools.includes(name);
     const properties = name === 'worker_notification_status'
@@ -94,6 +94,9 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
       case 'work_status':
         data = { jobId: args.jobId, messages: this.jobs.get(args.jobId) };
         break;
+      case 'work_messages':
+        data = { messages: this.jobs.get(args.jobId) };
+        break;
       case 'work_list':
         data = { jobs: [...this.jobs.keys()] };
         break;
@@ -139,6 +142,38 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
     assert.equal(response.result.isError, undefined);
 
     return JSON.parse(response.result.content[0].text);
+  }
+
+  async verifyParallelReads(jobID: string, expected: string[]) {
+    const poll = this.studio('poll', { tools: this.tools });
+    await this.waitForOnline();
+
+    const status = this.base.tool('work_status', { jobId: jobID });
+    const first = await poll;
+    const arrived = this.waitForNextCall();
+    const messages = this.base.tool('work_messages', { jobId: jobID });
+    await arrived;
+
+    await this.respond(Promise.resolve(first));
+    const statusResult = await status;
+    assert.equal(statusResult.result.isError, undefined);
+    assert.deepEqual(JSON.parse(statusResult.result.content[0].text), { jobId: jobID, messages: expected });
+
+    const nextPoll = this.studio('poll', { tools: this.tools });
+    try {
+      const [result] = await Promise.all([
+        messages.then((response) => {
+          assert.equal(response.result.isError, undefined, response.result.content[0].text);
+          return JSON.parse(response.result.content[0].text);
+        }),
+        this.respond(nextPoll),
+      ]);
+
+      assert.deepEqual(result, { messages: expected });
+    } finally {
+      await this.studio('revoke');
+      await nextPoll;
+    }
   }
 
   async verifyNotificationFlow() {
@@ -210,6 +245,22 @@ test('a paired remote assistant discovers, starts and continues a local job', as
   }
 });
 
+test('a paired assistant can read status and messages of a job in parallel', async () => {
+  const scenario = new WorkerDeviceScenario();
+
+  try {
+    await scenario.pair();
+    const task = 'Build a daily walking tracker.';
+    const started = await scenario.call('work_start', {
+      requestId: 'walking-start', task, assistantIdentity: WorkerDeviceScenario.assistantIdentity,
+    });
+
+    await scenario.verifyParallelReads(started.job.jobId, [task]);
+  } finally {
+    scenario.close();
+  }
+});
+
 test('a paired assistant configures notification routing and starts and continues work', async () => {
   const scenario = new WorkerDeviceScenario();
 
@@ -268,5 +319,31 @@ test('existing messaging and tool discovery remain available during a Worker cha
     assert.equal(scenario.resumeCount, 1);
   } finally {
     scenario.restore();
+  }
+});
+
+test('a new assistant on a paired offline Worker receives a complete owner handoff procedure', async () => {
+  const scenario = new WorkerDeviceScenario();
+
+  try {
+    await scenario.pair();
+    const response = await scenario.base.tool('worker_provider_status', {});
+    const status = JSON.parse(response.result.content[0].text);
+
+    assert.equal(status.paired, true);
+    assert.equal(status.online, false);
+    assert.deepEqual(status.tools, []);
+    assert.equal(status.authorizationURL, 'https://mcp.agent-relay.company-notes.com/worker-pairing');
+    assert.match(status.authorizationInstructions, /Never use Computer Use/);
+    assert.match(status.authorizationInstructions, /Rakazo.*schedule_list.*schedule_create/);
+    assert.match(status.authorizationInstructions, /type, platform, botId/);
+    assert.match(status.authorizationInstructions, /Webhook URL.*key.*chat/i);
+    assert.match(status.authorizationInstructions, /do not request another pairing code/i);
+
+    const list = await scenario.base.toolSchemas();
+    const tool = list.result.tools.find((item: { name: string }) => item.name === 'worker_provider_status');
+    assert.match(tool.description, /^Never use Computer Use/);
+  } finally {
+    scenario.close();
   }
 });

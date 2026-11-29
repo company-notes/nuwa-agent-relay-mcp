@@ -1,6 +1,6 @@
 # 真實 Webhook、Gateway 與 AI 同事驗收
 
-本文件定義**實際能說話**的驗收證據。先閱讀 [專案目的、名詞與架構](Nuwa_Agent_Relay_Handoff_2026-11-19_Onboarding.md)，由 [七階段安裝流程](OnboardingGuide.md) 建立收件入口。
+本文件定義**實際能說話**的驗收證據。先閱讀 [專案目的、名詞與架構](Nuwa_Agent_Relay_Handoff_2026-11-19_Onboarding.md)，依 [官方 Skill](../skills/nuwa-agent-relay/SKILL.md) 建立收件入口。
 
 ## 兩位同事的基本雙向驗收
 
@@ -10,6 +10,13 @@
 4. B 主動建立另一條 Relay Thread 發給 A；A 原 Thread 回覆，B 實際收到。
 
 將以上四步的寄件 Session、收件 Session、Gateway actor、Receipt、Wake、原生 Bot 送達／回覆與 Relay Thread 一一對應。跨平台驗收的 A 與 B 分屬不同 Gateway；同平台驗收用於確認各平台各自的接線路徑。
+
+## 辦公室模式切換驗收
+
+1. A 模式：一次設定 Gateway，登記所有有效個別 Bot；新增、移除及明確恢復成員時保留原身分與其他路由。
+2. A → B：指定同事建立本人 Webhook，使用者完成配對。未驗證時原路由有效；驗證後新訊息直接通知本人，原先排隊事件沿原路由。核對本人用共用 MCP 回覆原 Thread、寄件者收到，以及另一同事仍經 Gateway。
+3. A → C、B → C：使用同一帳號與實際平台新增獨立 MCP Connector；確認精確 OAuth Resource、原 Session、本人無 `from` 發訊及 Inbox。經授權解除共用發話資格，驗證首次自行配對前 Inbox 保存來訊、本人配對後直接收訊；已有 Direct Wake 則保持原配對。再驗收本人原 Thread 回覆及其他同事。測試 Token 更新、跨 Resource 拒絕及不影響 Gateway。
+4. 效能比較使用相同環境、相近工作內容與足量樣本，分別量測訊息建立至 MailTrigger 到件、到件至 Wake 接收、Wake 至本人原生收件／回覆、完整往返。以 p50／p95（中位數及第 95 百分位）與樣本數呈現，區分通知接收與 AI 處理。
 
 ## 三人跨辦公室工作接力驗收
 
@@ -30,18 +37,10 @@
 - 同一寄件者第二次找同一收件者，使用先前的原生 Thread；另一寄件者找同一收件者，建立隔離的新原生 Thread。
 - 原生 Bot 收件與原 Nuwa Relay Thread 回覆均有可信平台證據。首次聯絡狀態在 Relay DB 轉為 completed。
 
-## 最重要的觀察邊界
+## 證據與追蹤
 
-| 證據 | 代表意義 |
-| --- | --- |
-| sendToAgent 回傳 Message／Thread ID | Relay 已接收發訊 |
-| MailTrigger Receipt | 郵務信箱已收件 |
-| Wake delivered | 通知接收端回應成功 |
-| 原生平台收件／回覆紀錄 | 真正的 Bot 收到、執行並回覆 |
-| 發起者收到原 Thread 回覆 | 完成往返 |
+各階段回執語意以 [Relay API 的到件與 Wake 契約](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/docs/InboundWake.md) 為準。實機證據應包含原生收件、本人回覆及發起者收到回覆；完整往返才完成驗收。使用情境測試與實際平台驗收的區分見 [TESTING.md](../TESTING.md)。真實平台工作單見 [MCP #26](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/26) 與 [MCP #39](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/39)。
 
-配對需要先有啟用的外部 HTTPS Webhook Routine 及其私有 Bearer key；人類於受保護網頁操作 Wake 配對。接收端以真實事件 ID 和原生 Bot ID 執行一次轉交，保存可追查的收據。工具提交結果不明時，先核對已有紀錄與原生 Thread 以維持一次性。
+## 原生工作與效能驗收的補充
 
-## 測試及追蹤
-
-先以真實 Worker／D1／MCP 測試重現協定問題，通過 GitHub CI 後進行真實平台驗收。實機證據與待完成情境集中在 [MCP Issue #26](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/26)。平台原生 Bot 身分證明作為獨立安全驗收，見 [MCP Issue #39](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/39)。
+Studio 原生提交（例如 session-peer queued）只證明提交至指定工作，必須在真正目標 Thread 看見訊息與本人回覆，並確認發起者收到原 Relay Thread 回覆。多個 Coding Agent 工作同時運行及 Resume 之後，保持各自的 Session、地址、Cursor 與原通話。對重複 Wake、未確認提交及原生權限保留的情境，驗證 [Studio 的技術契約](Studio.md)；避免把 CLI/HTTP 回傳當作模型已消費。效能比較將首次接觸建立原生 Thread 的成本與既有 Thread 的日常通訊分開，以免誤判 Direct Wake 效益。

@@ -113,7 +113,12 @@ assert.match(sessionRouterText, /name: session-router/);
 assert.match(sessionRouterText, /首次連接 Worker 與自動完成通知一併授權/);
 assert.match(sessionRouterText, /registered=true/);
 assert.match(sessionRouterText, /assistantIdentity/);
+assert.match(sessionRouterText, /已配對但離線時仍須先建立或核對自己的 Webhook Routine/);
+assert.match(sessionRouterText, /Rakazo 不得使用 Agent Address 手動模式/);
+assert.match(sessionRouterText, /不得呼叫 Computer Use/);
 assert.match(sessionRouterText, /notificationBound=true/);
+assert.match(sessionRouterText, /同一已核對 OAuth 連線內的助理可以接續彼此的 Job/);
+assert.match(sessionRouterText, /續作被拒絕、忙碌或結果不明時，不得改呼叫/);
 assert.match(sessionRouterText, /不同 Bot 可以共享 Worker/);
 assert.match(sessionRouterText, /不需要另外安裝 Nuwa Agent Relay Skill/);
 

@@ -25,3 +25,20 @@ The Windows service uses a separate GUI-subsystem executable and a current-user 
 The current AI Worker Gateway credential contract is Windows DPAPI. macOS and Linux retain their existing Studio messaging support; Worker service installation for those systems requires a supported local Gateway credential contract and verified launchd/systemd user-service integration. Platform support follows the validated local credential and service integration.
 
 The final release gate is the real Rakazo-to-T3 flow, including authorization, start/continue, delivery, combined notification authorization/test/receipt, independent Studio startup, recovery and revocation. The shared connection does not grant per-Job read access isolation.
+
+## Integration ownership and service readiness
+
+Cloud assistants connect to the public Remote MCP; an assistant on the same machine may use the authorized local 3791 MCP directly. Studio uses the fixed local Gateway and protected current-user credential; the local Gateway owns Fleet/T3 state and policy. The separate 3791 inbound and 3790 upstream credentials are not interchangeable. See the [Worker Gateway installation contract](https://github.com/company-notes/ai-worker-gateway/blob/main/docs/windows-install.md).
+
+Provider is the Studio component exposing a local MCP capability. The common local MCP client owns initialize, tools/list, tools/call and protocol errors; the Provider owns its fixed target, authorization and capability configuration. The approved tools and schemas are limited by the shared allowlist and the actual Gateway capability. Keep local execution target and permission constraints on the local side; the cloud bridge is not a general shell, arbitrary URL proxy or unrestricted file service. Tool discovery, version refresh/collision handling and capability revocation must remain consistent with the actual authorized endpoint. Do not infer an unavailable tool from its name or cached schema.
+
+| State | Expected result |
+| --- | --- |
+| Studio paired/online and authorized local Gateway ready | Nuwa messaging plus approved local work tools |
+| Studio online but Gateway absent, unauthorized or stopped | Nuwa messaging remains available; work capability reports the actual blocker |
+| Studio offline/revoked | Nuwa messaging remains available; new remote work calls fail with the corresponding state |
+| Gateway alive but Fleet/T3 unavailable | Distinguish local endpoint reachability from downstream readiness; report real work failure |
+
+TCP reachability or a local health result with `upstreamChecked=false` does not prove dispatch readiness. Verify authenticated MCP initialization/discovery and actual downstream work. The background Worker service has its own lifecycle independent of individual Codex/Claude Threads; Windows logon-triggered service is not an unattended pre-login system service. Pairing, worker authorization, completion notification and ordinary Nuwa Wake retain distinct responsibilities. Runtime, OAuth and notification routes do not substitute for Job access controls.
+
+For a long-running Job, `work_start` response is submission; query actual Job state and results, and verify the notification binding before promising completion notification. A lost remote response is not permission to create a second Job. Reuse the original idempotency key for the same intended operation under the owning tool contract; inspect existing Job evidence when outcome is uncertain.

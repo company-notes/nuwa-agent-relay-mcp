@@ -22,3 +22,11 @@ Use Python scenario tests for identity and work resume, cursor catch-up, persist
 ## Real acceptance
 
 [ProductionWebhookAcceptance.md](docs/ProductionWebhookAcceptance.md) is the cross-platform real Bot scenario authority. Worker Provider acceptance and limitations: [WorkerProvider](docs/WorkerProvider.md). Production Smoke and rollout: [Operations](docs/Operations.md).
+
+## Detailed regression boundaries
+
+- Recover an existing Gateway on a new authorized grant using `agentAddressSelectSession`; prove same Session, original Wake and roster, actual ordinary send and original Thread reply. A valid competing Runtime still blocks takeover.
+- Native work: two simultaneous work Sessions keep distinct addresses/queues; reconnect from persisted cursor without losing or duplicating delivery. Missing/changed host identity fails closed. Claude inbound permission remains controlled by the native host; held input is not model consumption. Owner-approved routine reply policy is scoped to the grant/Agent and original message; a denial must not be bypassed.
+- Exercise duplicate Wake, simultaneous queue claim, crash after external submission, transient pre-submit failure, uncertain native result and explicit recovery. Confirm the old route and address survive ordinary upgrade, and that a Windows installer with a running executable offers Retry/Cancel or returns the documented defer code in silent mode without partially registering an upgrade.
+- Worker Provider: independent service lifetime, missing/downstream-unavailable Worker, bounded queue, undispatched vs unknown execution, revocation, per-assistant notification registration, genuine notification and separate real T3 acceptance. Do not infer per-Job read isolation from shared OAuth.
+- For an approved change to a behavior-bearing Skill, verify actual platform setup, authentication, ordinary single native forward, long-message full-body recovery, first contact, original-thread reply, and direct/Worker notification behavior affected by the change. Published Skill equality alone is not a behavioral acceptance test.

@@ -94,7 +94,13 @@ Agent Address、Relay API 與 Remote MCP 採 Cloudflare Workers（雲端請求�
 - **A → C：** 目標專屬 MCP Resource（指定授權入口）為 `/mcp/organization/agent/session`。使用者以同一帳號授權另一條 Connector（平台工具連線），本人確認原 Session 及收發權限後，經授權解除共用資格，再以本人完成 Wake 配對；過渡期間 Inbox 保存訊息。
 - **B → C：** 採專屬連線並確認本人通訊，沿用已驗證 Direct Wake；Routine 使用本人連線，經使用者授權撤銷原共用發話資格。專屬授權及切換實作、完整操作 Skill 與平台驗收統一由 [專屬 MCP 工作單 #89](https://github.com/company-notes/nuwa-agent-relay-mcp/pull/89) 及其相依服務 PR 追蹤。
 
-所有模式保持原 Agent／Session、信箱與通話歷史。專屬連線需要平台支援精確 OAuth Resource 及獨立 Connector Grant；可用性依第 7 節驗收。後端的授權邊界由 Agent Address 與 Relay API 各自驗證。
+所有模式保持原 Agent／Session、信箱與通話歷史。C 是專屬 OAuth Resource（服務授權範圍）及固定 Session 的目標契約，須完成實作與平台驗收才可使用。OAuth Grant（授權記錄）是同一人類帳號對特定客戶端與服務資源的授權，可分別隔離；更新其中一個 Grant 不得撤銷其他 Resource。專屬連線只具本 Session 通訊權限，不得代理其他同事、管理辦公室或自動取得 Worker 權限。專屬連線需要平台支援精確 OAuth Resource 及獨立 Connector Grant；可用性依第 7 節驗收。後端的授權邊界由 Agent Address 與 Relay API 各自驗證。
+
+### 日常通訊的兩個關鍵動作
+
+`sendToAgent` 開啟新 Relay Thread；`relayReplyThread` 使用收到的 Thread ID 回覆原通話。共用辦公室以本人已登記的原生 Bot ID 作為 `from`，獨立連線使用已綁定的 Session。收件地址或合法名稱由 Relay 後端解析；平台轉交使用可信事件的目標欄位。完整參數與限制以 [Nuwa Skill](../skills/nuwa-agent-relay/SKILL.md) 及服務 schema 為準。
+
+Gateway 的標準接入先完成可信原生名錄及能力確認、OAuth、真實可用 Webhook Routine，再進行使用者安全配對、全員名冊、原生轉交與真實雙向驗收。特別是 Webhook 須先能接收驗證事件，配對才有意義。安裝與名冊管理屬獨立工作；日常傳訊不需要重新授權、設定或查詢名冊。具體平台步驟保留在原 Skill，不另外生成簡化指令。
 
 ## 5. 平台與工作接入
 

@@ -173,10 +173,12 @@ class NativeQueue:
     def __init__(self):
         self.submissions = []
         self.lock = threading.Lock()
+        self.arrived = threading.Event()
 
     def send(self, target, message):
         with self.lock:
             self.submissions.append((target, message))
+            self.arrived.set()
 
         return {"submitted": True, "status": "queued", "consumptionConfirmed": False}
 
@@ -336,6 +338,50 @@ class TestNativeWork:
                 }), encoding="utf-8")
                 denied = await restarted.call_tool("agentAddressGetStatus", {}, raise_on_error=False)
                 assert denied.is_error
+
+        asyncio.run(scenario())
+
+
+    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch):
+        """Regression: a T3 provider may exit while its durable work still receives messages."""
+        monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+        nativeID, appThreadID = str(uuid4()), str(uuid4())
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
+        monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
+        records = tmp_path / "claude" / "sessions"
+        records.mkdir(parents=True)
+        record = records / f"{os.getppid()}.json"
+        record.write_text(json.dumps({"pid": os.getppid(), "sessionId": nativeID}), encoding="utf-8")
+
+        service = WorkService()
+        peer = NativeQueue()
+        remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
+                                  httpx.MockTransport(service.handle), streamConnector=service.connect)
+        config = LocalConfig()
+
+        async def scenario():
+            claude = Implementation(name="claude-code", version="2.1.332")
+            server = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
+
+            async with MCPClient(server, client_info=claude) as client:
+                result = await client.call_tool("agentAddressStartWork", {
+                    "sessionName": "pomodoro-focus-tool", "sessionDisplayName": "Pomodoro",
+                })
+                started = json.loads(result.content[0].text)
+                assert started["canonical"] == "nuwa/claude-code/pomodoro-focus-tool"
+                assert started["created"] is True
+
+            # T3 released the provider and the stdio MCP without a work suspension.
+            # No foreground client is available to call agentAddressStartWork again.
+            message = service.receive(nativeID, "What changed in the latest version?")
+            arrived = await asyncio.to_thread(peer.arrived.wait, 2)
+            assert arrived, "A registered T3 work must receive the original message after its provider exits."
+            assert len(peer.snapshot()) == 1
+            assert message["id"] in peer.snapshot()[0][1]
+            assert message["threadId"] in peer.snapshot()[0][1]
+            assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
+            assert not service.polls
 
         asyncio.run(scenario())
 

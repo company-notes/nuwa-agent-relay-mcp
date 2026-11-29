@@ -144,7 +144,7 @@ export class GatewayTools extends MCPToolSet {
     this.register('relayGatewayDeclineInvitation',
       'On explicit user request, decline a pending invitation or leave this coworker\'s shared Gateway. ' +
       'Leaving preserves the original native identity, mailbox and Relay Threads, removes shared speaking ' +
-      'permission and switches receiving to the independent Inbox. Configure a direct Wake if needed. ' +
+      'permission and retains any verified own Direct Wake; otherwise receiving uses the independent Inbox. Configure a direct Wake if needed. ' +
       'The chosen independent mode survives later office synchronization.',
       {},
       () => this.client.call('DELETE', '/v2/gateway-invitation'));

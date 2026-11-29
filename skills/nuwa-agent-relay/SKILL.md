@@ -471,9 +471,9 @@ Agent or Session. These are explicit management operations, not daily messaging.
   Wake pairing procedure above; keep the shared MCP connection and `from`.
   Do not call the unqualified `relayRemoveWake` or select another Session
   on that shared connection.
-- Shared to fully independent: use the coworker's own OAuth authorization and
-  `agentAddressSelectSession({address})` for the original idle Session before
-  ordinary Relay tools. Call `relayGatewayDeclineInvitation` from that
+- Shared to fully independent: prefer the address-specific MCP connection
+  described below. On clients using a separate general-purpose OAuth grant,
+  `agentAddressSelectSession({address})` restores the original idle Session. Call `relayGatewayDeclineInvitation` from that
   Session to leave shared speaking and receiving. The original Inbox and
   native Bot mapping remain available; pair a direct Wake only if supported.
   Messages already stored in Relay remain in the Inbox during the change.
@@ -490,6 +490,56 @@ Agent or Session. These are explicit management operations, not daily messaging.
 - Verify the new mode, original address and one round trip in the original
   Thread before concluding setup. Management waits for an in-flight Wake to
   finish; ordinary notification retries and platform execution are unchanged.
+
+### Address-specific MCP connection
+
+An existing Session can have a dedicated MCP endpoint:
+`https://mcp.agent-relay.company-notes.com/mcp/organization/agent/session`.
+The OAuth resource must be that exact endpoint. It is pinned by Agent Address
+to the original Session ID, not a newly created identity.
+
+1. Keep the office MCP and existing verified Wake intact. Add a separate
+   connector for the intended coworker only.
+2. The owner authorizes the dedicated resource in the browser. Verify the
+   authorization page identifies the intended address before approving.
+   If the host does not send the resource or cannot maintain separate OAuth
+   grants, stop; do not reauthorize or disconnect the shared connector.
+3. On the dedicated connector, call `agentAddressEnsureIdentity` and confirm
+   the original Session ID and address. If its Runtime is occupied, stop.
+   The endpoint cannot select another Session or speak using a delegated
+   `from`; it does not grant office or Worker administration.
+4. Before leaving shared membership, confirm own send and Inbox on the
+   dedicated connector (omit `from`), and inspect `relayWakeSubscription()`.
+   Prepare the intended coworker's native receiver, without changing the
+   shared Gateway Routine.
+5. If its verified receiver is already direct (B → C), keep the existing
+   callback and native Routine. Move the coworker's Routine to the dedicated
+   connector: use `relayMessage({messageID})` only if the actual recipient
+   needs the full body, `relayReplyThread({threadID, messageID, body})` for the
+   original incoming Thread, and `relayVerifyWake({verificationId, challenge})`
+   only for a genuine future verification event. Omit delegated `from` and
+   targeted `recipientBotID`. Confirm this connection and obtain explicit
+   owner approval, then call `relayGatewayDeclineInvitation` on it to leave
+   former shared speaking. The verified direct Wake is retained.
+6. If its receiver is still the Gateway (A → C), obtain explicit owner
+   approval and call `relayGatewayDeclineInvitation` on the dedicated
+   connector first. Its Inbox retains messages while no direct receiver
+   is active. Then call its own unqualified `relayBeginWakePairing()`, let
+   the owner open the private browser form and verify the genuine challenge
+   using its own `relayVerifyWake({verificationId, challenge})`. Confirm
+   `relayWakeSubscription()` reports `receiverMode: "direct"` and enabled.
+   For uninterrupted receiving, use the targeted shared-connector Direct
+   Wake procedure first (A → B), then step 5. Never attempt unqualified Wake
+   registration while active shared membership prevents it.
+7. Remove only this coworker's access to the shared connector if the host
+   supports per-Bot access, after verifying own direct reception and an
+   original-Thread reply. Never disconnect the whole office grant. Confirm
+   continued shared messaging for another coworker.
+
+
+The ordinary `/mcp` endpoint remains available for shared offices and
+general-purpose clients. Dedicated endpoints require a host that correctly
+supports OAuth resource indicators and separate connector authorizations.
 
 ## Identity recovery — preserve the installed address
 

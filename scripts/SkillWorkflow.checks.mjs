@@ -130,6 +130,20 @@ function scenarios(skill, onboarding, check) {
         receiver.includes('Do not change the Gateway\'s MCP'),
         'The coworker verifies and processes its own direct notification without changing the shared binding.');
     }],
+    ['Dedicated resource transition distinguishes verified direct from shared-only reception', () => {
+      const dedicated = skill.slice(skill.indexOf('### Address-specific MCP connection'),
+        skill.indexOf('## Identity recovery'));
+      const direct = dedicated.slice(dedicated.indexOf('B → C'), dedicated.indexOf('A → C'));
+      const shared = dedicated.slice(dedicated.indexOf('A → C'));
+
+      check(direct.includes('verified direct Wake is retained') &&
+        direct.includes('relayGatewayDeclineInvitation') && direct.includes('Omit delegated'),
+        'Retain the existing direct receiver and switch only the coworker connection.');
+      check(shared.indexOf('relayGatewayDeclineInvitation') >= 0 &&
+        shared.indexOf('relayGatewayDeclineInvitation') < shared.indexOf('relayBeginWakePairing') &&
+        shared.includes('Inbox retains messages') && shared.includes('genuine challenge'),
+        'Shared-only receivers leave the active shared route before self pairing.');
+    }],
     ['Office setup and later reconciliation use the trusted whole-office directory without changing Wake dispatch', () => {
       const start = skill.indexOf('### Shared office');
       const end = skill.indexOf('### Existing Wake URL relocation', start);

@@ -311,12 +311,13 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
         for jobID in jobs:
             self.gateway.exchange({"jobId": jobID})
 
-        self._reject("work_continue", {
-            "jobId": jobs[0], "message": "Wrong assistant", "requestId": "wrong-assistant",
+        crossContinued = self._exchange("work_continue", {
+            "jobId": jobs[0], "message": "Add quick entry", "requestId": "cross-continue",
             "assistantIdentity": self.SECOND,
-        }, reachesStudio=True)
-
-        assert len(self.gateway.exchange({})["dispatches"]) == 3
+        })
+        assert crossContinued["job"]["jobId"] == jobs[0]
+        assert crossContinued["notificationBound"] is True
+        self.gateway.exchange({"jobId": jobs[0]})
 
         continued = self._exchange("work_continue", {
             "jobId": jobs[0], "message": "Add weekly goals", "requestId": "shared-continue",
@@ -331,9 +332,12 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
 
         assert [(item["event"]["jobId"], item["authorization"]) for item in completed] == [
             (jobs[0], "Bearer " + self.RECEIVER_KEY), (jobs[1], "Bearer other-test-key"),
-            (jobs[0], "Bearer " + self.RECEIVER_KEY),
+            (jobs[0], "Bearer other-test-key"), (jobs[0], "Bearer " + self.RECEIVER_KEY),
         ]
-        assert all(not {"notificationRouteId", "assistantIdentity"} & item["args"].keys() for item in snapshot["dispatches"])
+        dispatches = snapshot["dispatches"]
+        assert [item["name"] for item in dispatches].count("work_start") == 3
+        assert [item["args"]["jobId"] for item in dispatches if item["name"] == "work_continue"] == [jobs[0], jobs[0]]
+        assert all(not {"notificationRouteId", "assistantIdentity"} & item["args"].keys() for item in dispatches)
 
 
 @pytest.mark.skipif(not os.environ.get("NUWA_TEST_GATEWAY_ROOT"), reason="Requires pinned Gateway fixture and Node dependencies")

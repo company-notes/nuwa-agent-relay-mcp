@@ -76,6 +76,7 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
             with self.service.authorizationLock():
                 return self._authorize(fields)
         except Timeout:
+            logger.info("Worker authorization submission deferred: another owner operation is active.")
             return '<p class="notice">Another authorization is being submitted. Retry after it finishes.</p>' + self._form()
 
     def _authorize(self, fields: dict) -> str:

@@ -53,3 +53,9 @@ OAuth Refresh 維持原 Grant 的 Session Binding；一般入口的新授權建�
 
 
 工程流程見 [AGENTS.md](../AGENTS.md)、[TESTING.md](../TESTING.md)。
+
+## Binding recovery and publication checks
+
+For an explicitly authorized owner recovery of an idle Session, use the official `agentAddressSelectSession({address})` flow. The server rotates/reuses the appropriate private capabilities and binds the actual original Session; existing mailbox, Wake, roster and route are preserved. A competing valid Runtime must remain protected. For an ordinary OAuth refresh, the grant fingerprint and Session Binding remain stable; do not reinitialize identity or provision a mailbox per message. See [Agent Address identity contract](https://github.com/company-notes/agent-address/blob/main/docs/identity-architecture.md).
+
+Public onboarding generates instructions in the user's browser; it does not submit the supplied public address, carry out OAuth or act on the platform's Routine. For actual authorized Skill publication changes, use the regeneration and scenario rules in [AGENTS.md](../AGENTS.md). The published release and the source commit should match; a successful deployment smoke verifies discovery/protection, not native execution.

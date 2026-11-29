@@ -40,3 +40,7 @@
 ## 證據與追蹤
 
 各階段回執語意以 [Relay API 的到件與 Wake 契約](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/docs/InboundWake.md) 為準。實機證據應包含原生收件、本人回覆及發起者收到回覆；完整往返才完成驗收。使用情境測試與實際平台驗收的區分見 [TESTING.md](../TESTING.md)。真實平台工作單見 [MCP #26](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/26) 與 [MCP #39](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/39)。
+
+## 原生工作與效能驗收的補充
+
+Studio 原生提交（例如 session-peer queued）只證明提交至指定工作，必須在真正目標 Thread 看見訊息與本人回覆，並確認發起者收到原 Relay Thread 回覆。多個 Coding Agent 工作同時運行及 Resume 之後，保持各自的 Session、地址、Cursor 與原通話。對重複 Wake、未確認提交及原生權限保留的情境，驗證 [Studio 的技術契約](Studio.md)；避免把 CLI/HTTP 回傳當作模型已消費。效能比較將首次接觸建立原生 Thread 的成本與既有 Thread 的日常通訊分開，以免誤判 Direct Wake 效益。

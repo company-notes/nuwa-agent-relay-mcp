@@ -21,3 +21,11 @@ Studio 讓本機 Coding Agent 具備持續的 Nuwa 通訊地址並真正收到�
 使用固定安裝位置 `%LOCALAPPDATA%\Programs\nuwa-relay-mcp\`；新版覆蓋單一版本。執行檔使用中時提供 Retry／Cancel，讓使用者先完成工作，靜默安裝延後回傳 exit code 20。解除安裝移除程式及受管理的 MCP／Skill 設定，保留已授權地址、通訊歷史與遠端資料。重載 MCP 即可使用新版。診斷入口見 [LocalWakeEcho.md](LocalWakeEcho.md)。
 
 開發人員使用 `nuwa-relay-mcp install --target codex --print` 預覽配置，依 CLI help 選擇安裝與移除元件。已發布的工作接收支援狀態由 [工作客戶端指南](../skills/nuwa-agent-relay/references/work-clients.md) 與實際平台驗收決定。
+
+## 原生工作身分及接收技術邊界
+
+`WorkInboxStream.py` 維護已授權的 Inbox WebSocket、斷線重連與通知。WebSocket 只傳遞 `{"inboxChanged":true}` 變更訊號，Studio 再以 HTTPS 讀取實際事件／訊息，依持久 Cursor 補收；任意 WebSocket 指令不屬於此協定。Relay API 的事件與串流入口位於 [InboxEvents.ts](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/src/InboxEvents.ts) 及 [InboxStream.ts](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/src/InboxStream.ts)。本機訊息接收與 Worker 工具請求／結果通道各有不同生命週期與交付語意。
+
+工作身分以受信任的宿主原生 ID 建立或恢復，缺失或改變時停止操作並重新連到正確工作。原生工作名稱、地址與租約期限是不同資料；期限更新不代表地址失效。各客戶端的實際識別、Resume、接收能力及 owner reply policy 依 [工作客戶端 Skill](../skills/nuwa-agent-relay/references/work-clients.md) 執行。Claude Code 的原生 inbound 權限由其宿主及使用者決定，Studio 不代為核准。多工作並行、重啟及 uncertain 恢復依 [TESTING.md](../TESTING.md) 驗證。
+
+Studio 的本機安裝及解除安裝只管理自己的程式、MCP 設定與受管理 Skill；不自動登入或取代使用者的其他設定。session-peer 與其必要 runtime 隨 Windows 安裝包提供，供已核可的原生工作提交；不安裝另一套 MCP 或其選用 Relay。實際版本以建置鎖定檔為準。工程診斷需顯式選定工作；`nuwa-relay-mcp peer list` 和 `wake listen --peer-target codex:<full-thread-uuid> --port 8765` 是手動診斷，需先有已驗證 HMAC Wake，不取代標準 WebSocket 工作接入。

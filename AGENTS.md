@@ -14,3 +14,9 @@ Read [project handoff](docs/Nuwa_Agent_Relay_Handoff_2026-11-19_Onboarding.md) a
 ## Verification and release
 
 [TESTING.md](TESTING.md) owns commands and scenarios; [Operations](docs/Operations.md) owns production release. Verify PR CI and obtain rollout authorization before merging changes that trigger deployment. Integrate concurrent fixes; cross-service release order is Agent Address → Relay API → Relay MCP. Preserve released identity recovery, ordinary messages, existing Wake and office routes.
+
+## Behavior and documentation preservation
+
+Read the actual shared standards before work. Skills and Routine prompts are behavior-bearing artifacts: preserve tested embedded instructions, ordering and self-contained platform guidance. Follow the shared documentation standard's Skill exception. Changes require a demonstrated inconsistency or authorized behavioral change and scenario regression; ordinary documentation cleanup does not authorize them. For an intentional Skill change, run `node scripts/GenerateSkill.mjs` and its generation/workflow checks; verify published tools and onboarding agree with actual schemas. The pinned Session Router import already has its own generation process; do not change that process solely for DRY.
+
+Keep ordinary office Wake dispatch to one native submission and zero additional MCP queries (except the separate first-contact and verification protocols). Retain the identity recovery scenario using `agentAddressSelectSession`, `sendToAgent` and `relayReplyThread` on the original address without re-pairing or re-enrollment. Use shared Logger for remote MCP and Python logging for Studio, preserving exception context with safe metadata and rethrowing unless an explicit recovery or failure result owns it. Follow the shared Rule 20 and Python declaration-spacing conventions.

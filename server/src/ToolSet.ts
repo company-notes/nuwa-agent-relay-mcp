@@ -31,13 +31,13 @@ export abstract class MCPToolSet {
         // exception messages from fetch or unrelated runtime code to MCP tools.
         MCPToolSet.logger.exception('tool_execution_failed', error, { tool: name });
 
-        const message = error instanceof APIError
-          ? error.message
-          : 'Unexpected backend service failure.';
+        const diagnostic = error instanceof APIError
+          ? { code: error.code, status: error.status, message: error.message }
+          : { code: 'unexpected_backend_failure', status: 500, message: 'Unexpected backend service failure.' };
 
         return {
           isError: true,
-          content: [{ type: 'text' as const, text: message }],
+          content: [{ type: 'text' as const, text: JSON.stringify(diagnostic, null, 2) }],
         };
       }
     });

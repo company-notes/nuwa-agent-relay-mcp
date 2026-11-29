@@ -34,6 +34,7 @@ Remote MCP provides the work binding and Inbox tools; the local adapter provides
 
 ## Authorize ordinary coworker replies
 
+This policy covers independent native work, not enrolled office speaking or a shared-office Direct Wake.
 The first native work initialization creates a collaborationPolicy for
 the current OAuth grant, Organization and Agent. Studio opens its
 settingsURL in the browser when the policy is unconfigured. Remote clients

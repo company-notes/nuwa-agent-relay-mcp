@@ -472,6 +472,7 @@ class PairingLaunches:
 
     def _open(self, url):
         self.urls.put(url)
+
         return True
 
     def _finished(self, result):
@@ -483,6 +484,7 @@ class PairingLaunches:
         result = self.executor.submit(page.run)
         result.add_done_callback(self._finished)
         opened = self.urls.get(timeout=10)
+
         assert isinstance(opened, str), f"An open or abandoned form must not block another launch: {type(opened).__name__}"
 
         return opened, result
@@ -548,6 +550,7 @@ def test_owner_reopens_abandoned_authorization_and_registers_another_assistant(t
 
             assert "Studio connection authorized" in first.submit()
             firstRun.result(timeout=10)
+
             assert service.route() == remote.ROUTE, "The authorized pairing must be persisted."
             assert startup.started == 1
 
@@ -610,6 +613,7 @@ def test_concurrent_authorization_submissions_report_busy_without_replacing_the_
 
             try:
                 assert remote.pairEntered.wait(timeout=5), "The first authorization must reach the external pairing boundary."
+
                 busy = second.submit(secondFields)
                 assert "Another authorization is being submitted" in busy.text
                 assert not LocalConfig.workerBridgePath().exists()
@@ -618,10 +622,12 @@ def test_concurrent_authorization_submissions_report_busy_without_replacing_the_
                 remote.releasePair.set()
 
             assert "Studio connection authorized" in pending.result(timeout=10).text
+
             assert second.client.get(second.url).status_code == 200
             del secondFields["code"]
 
             assert "Studio connection authorized" in second.submit(secondFields).text
+
             assert remote.pairCount == 1
             assert service.route() == remote.ROUTE
             assert startup.started == 2

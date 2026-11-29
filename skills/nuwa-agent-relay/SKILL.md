@@ -80,7 +80,9 @@ On a shared office connection, supply your own registered native Bot ID as
   Report the actual submission status (queued, accepted or uncertain) and finish. Replies arrive asynchronously.
   The tools generate a submission ID for each new message. If the outcome is uncertain, inspect `relayReceipt` using that ID and your own `from` on shared connections when needed. Do not blindly resend. Reuse the same `submissionID` and identical request only when recovery is needed; never generate a new ID to retry an uncertain submission.
 
-### Owner-authorized coworker communication
+### Owner-authorized native work communication
+
+This policy applies to independent native work (such as Codex or Claude Code), not ordinary enrolled office coworkers. Office coworkers use their own `from` on the shared connection, including direct Wake, and reply under the existing office authorization. Omit `autonomous` for office speaking; Relay ignores the redundant flag after resolving a valid office speaker. Invalid identities and unrelated Threads remain rejected.
 
 Native work initialization returns a server-owned collaborationPolicy.
 If unconfigured, Studio opens settingsURL automatically; remote native

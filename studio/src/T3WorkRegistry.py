@@ -76,6 +76,10 @@ class T3WorkRegistry:
         return self._lock("native-t3-" + nativeID + ".lock")
 
     def bindings(self) -> dict[str, T3WorkBinding]:
+        with self._lock("native-t3-registry.lock"):
+            return self._readBindings()
+
+    def _readBindings(self) -> dict[str, T3WorkBinding]:
         if not self.path.is_file():
             return {}
 
@@ -103,7 +107,7 @@ class T3WorkRegistry:
     def register(self, binding: T3WorkBinding) -> None:
         nativeID = binding.target.nativeID
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
-            bindings = self.bindings()
+            bindings = self._readBindings()
             previous = bindings.get(nativeID)
             if previous and (previous.target.threadID != binding.target.threadID or
                              previous.sessionID != binding.sessionID or previous.origin != binding.origin):
@@ -119,7 +123,7 @@ class T3WorkRegistry:
 
     def remove(self, nativeID: str) -> None:
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
-            bindings = self.bindings()
+            bindings = self._readBindings()
             if bindings.pop(nativeID, None) is not None:
                 self._save(bindings)
 

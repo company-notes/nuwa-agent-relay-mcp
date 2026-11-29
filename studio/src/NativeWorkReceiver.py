@@ -29,6 +29,7 @@ class NativeWorkReceiver:
         self.inbox = WakeInbox.forNative(config, sessionID, target)
         self.notification = PeerNotification(None, sessionID, target, peer)
         self.stopEvent = Event()
+        self._connectionReady = False
         self.worker = Thread(target=self._run, daemon=True, name="nuwa-native-work-receiver")
 
     def start(self) -> None:
@@ -127,6 +128,7 @@ class NativeWorkReceiver:
 
             # Subscribe first: messages arriving during replay are signaled as well.
             self._catchUp()
+            self._connectionReady = True
 
             while not self.stopEvent.is_set():
                 self._drain()
@@ -144,12 +146,15 @@ class NativeWorkReceiver:
         delay = self.reconnectDelay
 
         while not self.stopEvent.is_set():
+            self._connectionReady = False
             try:
                 self._connected()
-                delay = self.reconnectDelay
             except Exception as error:
                 if not self.stopEvent.is_set():
                     logger.warning("Native work Inbox stream unavailable (errorType=%s)", type(error).__name__)
+
+            if self._connectionReady:
+                delay = self.reconnectDelay
 
             self.stopEvent.wait(delay)
             delay = min(60, delay * 2)

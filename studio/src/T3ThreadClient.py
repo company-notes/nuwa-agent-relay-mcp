@@ -88,7 +88,8 @@ class T3WorkRegistration:
         if identity.mode != "claude-code":
             return None
 
-        previous = self.registry.bindings().get(identity.nativeID)
+        bindings = self.registry.bindings()
+        previous = bindings.get(identity.nativeID)
         if "T3CODE_THREAD_ID" not in os.environ:
             if previous:
                 raise T3BindingError("The previously registered T3 Thread is not present in this Claude host.")
@@ -109,6 +110,9 @@ class T3WorkRegistration:
                               environment.get("T3CODE_HOME"))
         if previous and previous.target.threadID != target.threadID:
             raise T3BindingError("The verified T3 Thread differs from this work's registered route.")
+        if any(key != identity.nativeID and binding.target.threadID == target.threadID
+               for key, binding in bindings.items()):
+            raise T3BindingError("This T3 Thread already belongs to another registered work.")
 
         self.clientFactory(target).verify()
 

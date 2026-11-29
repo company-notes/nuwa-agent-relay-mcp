@@ -398,17 +398,29 @@ class TestNativeWork:
         def clientFactory(target):
             return T3ThreadClient(target, runner=boundary.run)
 
-        background = T3InboxService(config, remote, registry, clientFactory, reconnectDelay=0.05)
-        stop = threading.Event()
-        worker = threading.Thread(target=background.serve, args=(stop,), daemon=True)
+        def startWorker():
+            background = T3InboxService(config, remote, T3WorkRegistry(config), clientFactory, reconnectDelay=0.05)
+            stop = threading.Event()
+            worker = threading.Thread(target=background.serve, args=(stop,), daemon=True)
+            worker.start()
+
+            return stop, worker
+
+        def stopWorker(workerState):
+            stop, worker = workerState
+            stop.set()
+            worker.join(timeout=8)
+            assert not worker.is_alive(), "The independent receiver must stop cleanly"
+
         registration = T3WorkRegistration(registry, lambda: None, clientFactory)
 
         async def scenario():
             claude = Implementation(name="claude-code", version="2.1.332")
-            server = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
-                               t3Registration=registration).createServer()
+            def server():
+                return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
+                                 t3Registration=registration).createServer()
 
-            async with MCPClient(server, client_info=claude) as client:
+            async with MCPClient(server(), client_info=claude) as client:
                 result = await client.call_tool("agentAddressStartWork", {
                     "sessionName": "pomodoro-focus-tool", "sessionDisplayName": "Pomodoro",
                 })
@@ -426,15 +438,46 @@ class TestNativeWork:
             assert message["id"] in peer.snapshot()[0][1]
             assert message["threadId"] in peer.snapshot()[0][1]
             assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
+
+            # The independent service also survives its own shutdown and catches up from disk.
+            await asyncio.to_thread(stopWorker, workerState[0])
+            offline = service.receive(nativeID, "Reply received during a Studio restart", kind="reply")
+            workerState[0] = startWorker()
+            await self.waitUntil(lambda: len(peer.snapshot()) == 2)
+            assert peer.snapshot()[1][0] == "t3:" + appThreadID
+            assert offline["id"] in peer.snapshot()[1][1]
+            assert offline["threadId"] in peer.snapshot()[1][1]
+
+            pages = service.pages[nativeID]
+            service.signal(nativeID)
+            await self.waitUntil(lambda: service.pages[nativeID] > pages)
+            assert len(peer.snapshot()) == 2, "A service restart must not replay a submitted message"
+
+            # A newly started native MCP can reply under the same identity, without StartWork.
+            async with MCPClient(server(), client_info=claude) as resumed:
+                status = await resumed.call_tool("agentAddressGetStatus", {})
+                assert json.loads(status.content[0].text)["session"]["sessionID"] == started["sessionID"]
+                reply = await resumed.call_tool("relayReplyThread", {
+                    "threadID": offline["threadId"], "messageID": offline["id"], "body": "Received.",
+                })
+                assert not reply.is_error
+                assert service.replies[-1][0] == nativeID
+                assert service.replies[-1][1]["threadID"] == offline["threadId"]
+
+                released = await resumed.call_tool("agentAddressReleaseWork", {})
+                assert not released.is_error
+                assert not registry.bindings()
+
+            await self.waitUntil(lambda: not service.sockets.get(nativeID))
+            service.receive(nativeID, "Work has been explicitly suspended")
+            assert len(peer.snapshot()) == 2
             assert not service.polls
 
-        worker.start()
+        workerState = [startWorker()]
         try:
             asyncio.run(scenario())
         finally:
-            stop.set()
-            worker.join(timeout=10)
-            assert not worker.is_alive()
+            stopWorker(workerState[0])
 
 
     @pytest.mark.parametrize("mode, clientName", [

@@ -315,8 +315,10 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
             "jobId": jobs[0], "message": "Add quick entry", "requestId": "cross-continue",
             "assistantIdentity": self.SECOND,
         })
+
         assert crossContinued["job"]["jobId"] == jobs[0]
         assert crossContinued["notificationBound"] is True
+
         self.gateway.exchange({"jobId": jobs[0]})
 
         continued = self._exchange("work_continue", {
@@ -334,6 +336,7 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
             (jobs[0], "Bearer " + self.RECEIVER_KEY), (jobs[1], "Bearer other-test-key"),
             (jobs[0], "Bearer other-test-key"), (jobs[0], "Bearer " + self.RECEIVER_KEY),
         ]
+
         dispatches = snapshot["dispatches"]
         assert [item["name"] for item in dispatches].count("work_start") == 3
         assert [item["args"]["jobId"] for item in dispatches if item["name"] == "work_continue"] == [jobs[0], jobs[0]]

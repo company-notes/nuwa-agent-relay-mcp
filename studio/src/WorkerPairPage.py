@@ -77,10 +77,12 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
                 return self._authorize(fields)
         except Timeout:
             logger.info("Worker authorization submission deferred: another owner operation is active.")
+
             return '<p class="notice">Another authorization is being submitted. Retry after it finishes.</p>' + self._form()
 
     def _authorize(self, fields: dict) -> str:
         route = self.service.pairedRoute()
+
         if route != self.formRoute:
             return '<p class="notice">Worker pairing changed since this form opened. Review and submit the updated form.</p>' + self._form()
 

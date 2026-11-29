@@ -24,6 +24,7 @@ class WorkerBridgeService:
     def authorizationLock(self) -> FileLock:
         directory = self.config.configDir()
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+
         return FileLock(str(directory / "worker-pair.lock"), timeout=0)
 
     def pair(self, code: str) -> None:
@@ -37,6 +38,7 @@ class WorkerBridgeService:
 
     def pairedRoute(self) -> str | None:
         path = self.config.workerBridgePath()
+
         if not path.is_file():
             return None
 

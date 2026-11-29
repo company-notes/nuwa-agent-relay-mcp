@@ -3,9 +3,12 @@
 import json
 import os
 import subprocess
+import webbrowser
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from queue import Queue
+from threading import Event, Thread
 from uuid import uuid4
 
 import httpx
@@ -458,34 +461,174 @@ def test_owner_cancels_pairing_without_starting_worker(tmp_path, monkeypatch):
         assert local.calls == []
 
 
-def test_owner_authorizes_through_real_browser(tmp_path, monkeypatch):
-    """Regression: a real browser rejected the Studio authorization form with HTTP 403."""
+class PairingLaunches:
+    """Run the actual desktop page lifecycle, intercepting only OS browser launch."""
+
+    def __init__(self, monkeypatch):
+        self.urls = Queue()
+        self.pages = []
+        self.executor = ThreadPoolExecutor(max_workers=3)
+        monkeypatch.setattr(webbrowser, "open", self._open)
+
+    def _open(self, url):
+        self.urls.put(url)
+
+        return True
+
+    def _finished(self, result):
+        if result.exception() is not None:
+            self.urls.put(result.exception())
+
+    def launch(self, page):
+        self.pages.append(page)
+        result = self.executor.submit(page.run)
+        result.add_done_callback(self._finished)
+        opened = self.urls.get(timeout=10)
+
+        assert isinstance(opened, str), f"An open or abandoned form must not block another launch: {type(opened).__name__}"
+
+        return opened, result
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        for page in self.pages:
+            page.finished = True
+
+        self.executor.shutdown(wait=True)
+
+
+class PairingForm:
+    def __init__(self, browser, url):
+        self.tab = browser.new_page()
+        self.tab.goto(url)
+
+    def fill(self, identity, code=None):
+        if code is not None:
+            self.tab.locator("#pairing-code").fill(code)
+
+        self.tab.locator('[name="assistantIdentity"]').fill(json.dumps(identity))
+        self.tab.locator('[name="url"]').fill("https://receiver.invalid/webhook")
+        self.tab.locator('[name="secret"]').fill("local-test-key")
+        self.tab.locator('input[name="consent"]').check()
+
+    def submit(self):
+        with self.tab.expect_navigation() as navigation:
+            self.tab.get_by_role("button", name="Authorize and connect").click()
+
+        assert navigation.value.status == 200, "A real same-origin form submission must not return HTTP 403."
+
+        return self.tab.locator("body").inner_text()
+
+
+def test_owner_reopens_abandoned_authorization_and_registers_another_assistant(tmp_path, monkeypatch):
+    """Regression: closing an unsubmitted form blocked every new launch for five minutes."""
     monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
     remote = RemoteWorkerScenario()
 
-    with WorkerScenario() as local:
+    with WorkerScenario() as local, PairingLaunches(monkeypatch) as launches, sync_playwright() as playwright:
         service = WorkerBridgeService(LocalConfig(), remote.client, local.provider)
         startup = PairingStartup(service)
-        page = WorkerPairPage(service, PairingCredentials(remote.OAUTH), startup)
+        credentials = PairingCredentials(remote.OAUTH)
+        browser = playwright.chromium.launch()
 
-        with PairingBrowser(page) as server, sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+        try:
+            abandoned, abandonedRun = launches.launch(WorkerPairPage(service, credentials, startup))
+            PairingForm(browser, abandoned).tab.close()
+
+            assert not abandonedRun.done(), "Closing the tab does not notify the desktop process."
+
+            reopened, firstRun = launches.launch(WorkerPairPage(service, credentials, startup))
+            first = PairingForm(browser, reopened)
+            first.fill(local.IDENTITY, remote.CODE)
+
+            another, secondRun = launches.launch(WorkerPairPage(service, credentials, startup))
+            second = PairingForm(browser, another)
+            secondIdentity = {**local.IDENTITY, "botId": "second-test-bot"}
+            second.fill(secondIdentity, remote.CODE)
+
+            assert "Studio connection authorized" in first.submit()
+            firstRun.result(timeout=10)
+
+            assert service.route() == remote.ROUTE, "The authorized pairing must be persisted."
+            assert startup.started == 1
+
+            # A form opened before the first authorization must not reuse a stale code.
+            assert "Studio connection authorized" not in second.submit()
+            assert second.tab.locator("#pairing-code").count() == 0
+            assert startup.started == 1
+
+            second.fill(secondIdentity)
+            assert "Studio connection authorized" in second.submit()
+            secondRun.result(timeout=10)
+
+            assert service.route() == remote.ROUTE
+            assert startup.started == 2
+            assert len(local.connectionRoutes) == 2, "Each assistant must have its own registered receiver."
+        finally:
+            browser.close()
+
+
+class PausedPairingScenario(RemoteWorkerScenario):
+    """Hold the external pairing response while another owner submits a form."""
+
+    def __init__(self):
+        self.pairEntered = Event()
+        self.releasePair = Event()
+        self.pairCount = 0
+        super().__init__()
+
+    def handle(self, request):
+        response = super().handle(request)
+
+        if request.url.path.endswith("/pair"):
+            self.pairCount += 1
+            self.pairEntered.set()
+            assert self.releasePair.wait(timeout=10), "The test must release the pending pairing response."
+
+        return response
+
+
+def test_concurrent_authorization_submissions_report_busy_without_replacing_the_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
+    remote = PausedPairingScenario()
+
+    with WorkerScenario() as local, ThreadPoolExecutor(max_workers=1) as executor:
+        service = WorkerBridgeService(LocalConfig(), remote.client, local.provider)
+        startup = PairingStartup(service)
+        credentials = PairingCredentials(remote.OAUTH)
+        firstPage = WorkerPairPage(service, credentials, startup)
+        secondPage = WorkerPairPage(service, credentials, startup)
+        fields = {"code": remote.CODE, "consent": "yes",
+                  "url": "https://receiver.invalid/webhook", "secret": "local-test-key",
+                  "header": "Authorization", "assistantIdentity": json.dumps(local.IDENTITY)}
+        secondFields = {**fields, "assistantIdentity": json.dumps({**local.IDENTITY, "botId": "second-test-bot"})}
+
+        with PairingBrowser(firstPage) as first, PairingBrowser(secondPage) as second:
+            assert first.client.get(first.url).status_code == 200
+            assert second.client.get(second.url).status_code == 200
+
+            pending = executor.submit(first.submit, fields)
+
             try:
-                tab = browser.new_page()
-                tab.goto(server.url)
-                tab.locator("#pairing-code").fill(remote.CODE)
-                tab.locator('[name="assistantIdentity"]').fill(json.dumps(local.IDENTITY))
-                tab.locator('[name="url"]').fill("https://receiver.invalid/webhook")
-                tab.locator('[name="secret"]').fill("local-test-key")
-                tab.locator('input[name="consent"]').check()
+                assert remote.pairEntered.wait(timeout=5), "The first authorization must reach the external pairing boundary."
 
-                with tab.expect_navigation() as navigation:
-                    tab.get_by_role("button", name="Authorize and connect").click()
-
-                assert navigation.value.status == 200, "A real same-origin form submission must not return HTTP 403."
-                assert "Studio connection authorized" in tab.locator("body").inner_text(), "The owner must see a successful authorization."
+                busy = second.submit(secondFields)
+                assert "Another authorization is being submitted" in busy.text
+                assert not LocalConfig.workerBridgePath().exists()
+                assert startup.started == 0
             finally:
-                browser.close()
+                remote.releasePair.set()
 
-        assert service.route() == remote.ROUTE, "The authorized pairing must be persisted."
-        assert startup.started == 1, "Successful authorization must start the Worker once."
+            assert "Studio connection authorized" in pending.result(timeout=10).text
+
+            assert second.client.get(second.url).status_code == 200
+            del secondFields["code"]
+
+            assert "Studio connection authorized" in second.submit(secondFields).text
+
+            assert remote.pairCount == 1
+            assert service.route() == remote.ROUTE
+            assert startup.started == 2
+            assert len(local.connectionRoutes) == 2

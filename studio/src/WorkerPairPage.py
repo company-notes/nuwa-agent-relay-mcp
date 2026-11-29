@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
 import httpx
-from filelock import FileLock
+from filelock import Timeout
 
 from .LocalMCPClient import LocalMCPError
 
@@ -58,9 +58,11 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
         self.manager = manager
         self.path = "/" + secrets.token_urlsafe(32)
         self.finished = False
+        self.formRoute = None
 
     def _form(self) -> str:
-        paired = self.service.config.workerBridgePath().is_file()
+        self.formRoute = self.service.pairedRoute()
+        paired = self.formRoute is not None
 
         return self.INTRO + (self.EXISTING if paired else self.CODE) + self.WEBHOOK + self.CANCEL
 
@@ -70,7 +72,21 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
 
             return "<h1>Authorization cancelled</h1><p>You can close this page. Unregistered assistants cannot dispatch.</p>"
 
-        paired = self.service.config.workerBridgePath().is_file()
+        try:
+            with self.service.authorizationLock():
+                return self._authorize(fields)
+        except Timeout:
+            logger.info("Worker authorization submission deferred: another owner operation is active.")
+
+            return '<p class="notice">Another authorization is being submitted. Retry after it finishes.</p>' + self._form()
+
+    def _authorize(self, fields: dict) -> str:
+        route = self.service.pairedRoute()
+
+        if route != self.formRoute:
+            return '<p class="notice">Worker pairing changed since this form opened. Review and submit the updated form.</p>' + self._form()
+
+        paired = route is not None
         expected = {"assistantIdentity", "url", "header", "secret", "consent"}
 
         if not paired:
@@ -171,11 +187,7 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
         return HTTPServer(("127.0.0.1", 0), Handler)
 
     def run(self) -> None:
-        directory = self.service.config.configDir()
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        lock = FileLock(str(directory / "worker-pair.lock"), timeout=0)
-
-        with lock, self.createServer() as server:
+        with self.createServer() as server:
             url = f"http://127.0.0.1:{server.server_port}{self.path}"
 
             if not webbrowser.open(url):

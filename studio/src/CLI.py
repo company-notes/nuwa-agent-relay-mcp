@@ -181,8 +181,10 @@ class StudioCLI:
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
                 service = WorkerBridgeService(config, WorkerBridgeClient(credentials), WorkerProvider())
-                service.revoke()
-                manager.stop()
+                with service.authorizationLock():
+                    service.revoke()
+                    manager.stop()
+
                 print("Worker Provider revoked.")
 
             return

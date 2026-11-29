@@ -16,7 +16,7 @@ The transport is a dedicated authenticated HTTPS long-poll request/result channe
 
 The scope is an authenticated OAuth grant and the assistant identity, not a dedicated grant per Bot. Bot ID or Agent Address is caller-supplied routing metadata, not cryptographic proof of identity. Only trusted assistants may share a grant. A client able to supply another registered identity may use that route; the system cannot establish the true Bot behind a shared authorization. Separate grants are isolated. Per-Job read isolation is not provided.
 
-Webhook credentials are entered only on the loopback Studio page and sent to the authenticated local Gateway registry endpoint. Remote MCP cannot register or overwrite receivers or supply raw route capabilities. Gateway derives a scoped private route, encrypts receiver settings, binds Jobs and checks continuation ownership. Old unbound Jobs are not reassigned automatically. Agent Address manual mode provides identity-based ownership without inventing a notification channel.
+Webhook credentials are entered only on the loopback Studio page and sent to the authenticated local Gateway registry endpoint. Remote MCP cannot register or overwrite receivers or supply raw route capabilities. Gateway derives a scoped private route and encrypts receiver settings. The [Gateway architecture contract](https://github.com/company-notes/ai-worker-gateway/blob/main/docs/architecture.md) owns Job authorization scope and per-turn notification routing. Within a verified shared connection, registered assistants can continue the same idle Job using their own identity; the notification recipient follows the confirmed new turn, not the original creator. Older unbound Jobs are not reassigned automatically. Agent Address manual mode does not invent a notification channel.
 
 ## Platform and acceptance
 
@@ -24,4 +24,4 @@ The Windows service uses a separate GUI-subsystem executable and a current-user 
 
 The current AI Worker Gateway credential contract is Windows DPAPI. macOS and Linux retain their existing Studio messaging support; Worker service installation for those systems requires a supported local Gateway credential contract and verified launchd/systemd user-service integration. Platform support follows the validated local credential and service integration.
 
-The final release gate is the real Rakazo-to-T3 flow, including authorization, start/continue, delivery, combined notification authorization/test/receipt, independent Studio startup, recovery and revocation. The shared connection does not grant per-Job read access isolation.
+The final release gate is the real Rakazo-to-T3 flow, including authorization, same-Job cross-assistant continuation and correct per-turn notification recipients, delivery, combined notification authorization/test/receipt, independent Studio startup, recovery and revocation. The shared connection does not grant per-Job read access isolation.

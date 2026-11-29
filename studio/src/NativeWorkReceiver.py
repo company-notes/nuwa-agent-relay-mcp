@@ -78,7 +78,6 @@ class NativeWorkReceiver:
 
                 self.inbox.ingestEvents(cursor, nextCursor, messageIDs)
 
-
             if not hasMore:
                 return
 

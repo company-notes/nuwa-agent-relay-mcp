@@ -203,6 +203,7 @@ class T3CLI:
         assert arguments[1] == "thread"
         assert arguments[3] == self.threadID
         assert arguments[-1] == "--json"
+
         if arguments[2] == "show":
             assert arguments[4:-1] == ["--messages", "0"]
             value = {"thread": {"threadId": self.threadID, "archived": False}}
@@ -416,6 +417,7 @@ class TestNativeWork:
 
         async def scenario():
             claude = Implementation(name="claude-code", version="2.1.332")
+
             def server():
                 return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
                                  t3Registration=registration).createServer()
@@ -434,9 +436,11 @@ class TestNativeWork:
             arrived = await asyncio.to_thread(peer.arrived.wait, 2)
             assert arrived, "A registered T3 work must receive the original message after its provider exits."
             assert len(peer.snapshot()) == 1
+
             assert peer.snapshot()[0][0] == "t3:" + appThreadID
             assert message["id"] in peer.snapshot()[0][1]
             assert message["threadId"] in peer.snapshot()[0][1]
+
             assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
 
             # The independent service also survives its own shutdown and catches up from disk.
@@ -457,6 +461,7 @@ class TestNativeWork:
             async with MCPClient(server(), client_info=claude) as resumed:
                 status = await resumed.call_tool("agentAddressGetStatus", {})
                 assert json.loads(status.content[0].text)["session"]["sessionID"] == started["sessionID"]
+
                 reply = await resumed.call_tool("relayReplyThread", {
                     "threadID": offline["threadId"], "messageID": offline["id"], "body": "Received.",
                 })

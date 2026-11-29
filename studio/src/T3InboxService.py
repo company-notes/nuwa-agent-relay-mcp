@@ -81,6 +81,7 @@ class T3InboxService:
 
         with FileLock(str(directory / "native-t3-service.lock"), timeout=0):
             logger.info("T3 native Inbox service started.")
+
             try:
                 while not stop.is_set() and not self.config.nativeInboxStopPath().exists():
                     self._reconcile()

@@ -146,6 +146,7 @@ class NativeWorkRouter(Middleware):
         if name in self.START or name == "agentAddressReleaseWork":
             async with self.lock:
                 t3Target = None
+
                 if name in self.START and self.t3Registration is not None:
                     t3Target = await asyncio.to_thread(self.t3Registration.prepare, identity)
 

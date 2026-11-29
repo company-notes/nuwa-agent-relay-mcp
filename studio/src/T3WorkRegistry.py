@@ -85,10 +85,12 @@ class T3WorkRegistry:
 
         values = json.loads(self.path.read_text(encoding="utf-8"))["bindings"]
         bindings = {}
+
         for value in values:
             binding = T3WorkBinding.fromJSON(value)
             if self.config.remoteMCPOrigin(binding.origin) != binding.origin:
                 raise T3BindingError("Invalid native T3 MCP origin.")
+
             nativeID = binding.target.nativeID
             if nativeID in bindings:
                 raise T3BindingError("Duplicate native T3 binding.")
@@ -109,6 +111,7 @@ class T3WorkRegistry:
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
             bindings = self._readBindings()
             previous = bindings.get(nativeID)
+
             if previous and (previous.target.threadID != binding.target.threadID or
                              previous.sessionID != binding.sessionID or previous.origin != binding.origin):
                 raise T3BindingError("Existing T3 work route changed. Explicitly suspend it before selecting another.")

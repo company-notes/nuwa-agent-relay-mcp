@@ -170,6 +170,7 @@ class StudioCLI:
         if args.command == "native-inbox":
             executable = StudioInstaller._launcherPath().parent / WindowsNativeInboxService.EXECUTABLE
             manager = WindowsNativeInboxService(config, executable)
+
             if args.nativeInboxCommand == "service-install":
                 manager.install()
             else:

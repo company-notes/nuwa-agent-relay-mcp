@@ -43,6 +43,7 @@ class WorkerDesktop:
         logging.getLogger("httpx").setLevel(logging.WARNING)
 
         credentials = OAuthCredentials(config)
+
         if args.command == "native-inbox":
             T3InboxService(config, RemoteWorkClient(credentials)).serve()
             return

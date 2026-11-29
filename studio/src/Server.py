@@ -24,6 +24,7 @@ class StudioMCP:
         self.config = config or LocalConfig.load()
         credentials = OAuthCredentials(self.config)
         self.client = client or RelayClient(self.config, credentials)
+
         if t3Registration is None and os.name == "nt" and getattr(sys, "frozen", False):
             executable = Path(sys.executable).parent / WindowsNativeInboxService.EXECUTABLE
             nativeService = WindowsNativeInboxService(self.config, executable)

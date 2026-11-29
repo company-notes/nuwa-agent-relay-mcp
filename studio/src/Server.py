@@ -1,5 +1,8 @@
 """FastMCP Studio adapter. Relay owns message and identity business rules."""
 
+import os
+import sys
+from pathlib import Path
 from uuid import uuid4
 
 from fastmcp import FastMCP
@@ -10,16 +13,25 @@ from .Config import LocalConfig
 from .NativeWorkRouter import NativeWorkRouter
 from .RemoteWorkClient import RemoteWorkClient
 from .WakeSubscription import WakeSubscription
+from .T3ThreadClient import T3WorkRegistration
+from .T3WorkRegistry import T3WorkRegistry
+from .WorkerServiceManager import WindowsNativeInboxService
 
 
 class StudioMCP:
     def __init__(self, config: LocalConfig | None = None, client: RelayClient | None = None,
-                 workClient=None, peer=None, reconnectDelay: float = 5):
+                 workClient=None, peer=None, reconnectDelay: float = 5, t3Registration=None):
         self.config = config or LocalConfig.load()
         credentials = OAuthCredentials(self.config)
         self.client = client or RelayClient(self.config, credentials)
+
+        if t3Registration is None and os.name == "nt" and getattr(sys, "frozen", False):
+            executable = Path(sys.executable).parent / WindowsNativeInboxService.EXECUTABLE
+            nativeService = WindowsNativeInboxService(self.config, executable)
+            t3Registration = T3WorkRegistration(T3WorkRegistry(self.config), nativeService.start)
+
         self.work = NativeWorkRouter(
-            self.config, workClient or RemoteWorkClient(credentials), peer, reconnectDelay,
+            self.config, workClient or RemoteWorkClient(credentials), peer, reconnectDelay, t3Registration,
         )
 
     def createServer(self) -> FastMCP:

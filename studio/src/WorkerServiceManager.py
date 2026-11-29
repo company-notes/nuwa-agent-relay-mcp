@@ -16,7 +16,7 @@ class WorkerTaskState(IntEnum):
     DISABLED = 3
 
 
-class WindowsWorkerService:
+class WindowsStudioService:
     EXECUTABLE = "nuwa-studio-worker.exe"
     SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -78,8 +78,8 @@ switch ($env:NUWA_TASK_OPERATION) {
         self.executable = executable.resolve()
         home = config.configDir().resolve()
         digest = hashlib.sha256(os.path.normcase(str(home)).encode("utf-8")).hexdigest()
-        self.taskName = "NuwaStudioWorker-" + digest[:16]
-        self.arguments = subprocess.list2cmdline(["serve", "--home", str(home)])
+        self.taskName = self.TASK_PREFIX + digest[:16]
+        self.arguments = subprocess.list2cmdline([self.COMMAND, "--home", str(home)])
 
     def _run(self, operation: str) -> str:
         if os.name != "nt":
@@ -111,7 +111,7 @@ switch ($env:NUWA_TASK_OPERATION) {
         if state == WorkerTaskState.ABSENT:
             return
 
-        marker = self.config.workerStopPath()
+        marker = self.stopPath()
         marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         marker.touch()
 
@@ -134,9 +134,9 @@ switch ($env:NUWA_TASK_OPERATION) {
         if state in (WorkerTaskState.ABSENT, WorkerTaskState.DISABLED):
             raise RuntimeError("Install or repair Nuwa Studio before starting its Worker service.")
 
-        self.config.workerStopPath().unlink(missing_ok=True)
+        self.stopPath().unlink(missing_ok=True)
 
-        if state == WorkerTaskState.READY and self.config.workerBridgePath().is_file():
+        if state == WorkerTaskState.READY and self.shouldStart():
             self._run("start")
 
     def install(self) -> None:
@@ -146,3 +146,25 @@ switch ($env:NUWA_TASK_OPERATION) {
         self.remove()
         self._run("install")
         self.start()
+
+
+class WindowsWorkerService(WindowsStudioService):
+    TASK_PREFIX = "NuwaStudioWorker-"
+    COMMAND = "serve"
+
+    def stopPath(self):
+        return self.config.workerStopPath()
+
+    def shouldStart(self) -> bool:
+        return self.config.workerBridgePath().is_file()
+
+
+class WindowsNativeInboxService(WindowsStudioService):
+    TASK_PREFIX = "NuwaStudioNativeInbox-"
+    COMMAND = "native-inbox"
+
+    def stopPath(self):
+        return self.config.nativeInboxStopPath()
+
+    def shouldStart(self) -> bool:
+        return True

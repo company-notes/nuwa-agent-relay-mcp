@@ -22,7 +22,7 @@ from .WakeSubscription import WakeSubscription
 from .WorkerBridgeClient import WorkerBridgeClient
 from .WorkerBridgeService import WorkerBridgeService
 from .WorkerProvider import WorkerProvider
-from .WorkerServiceManager import WindowsWorkerService
+from .WorkerServiceManager import WindowsNativeInboxService, WindowsWorkerService
 
 
 class StudioCLI:
@@ -113,6 +113,11 @@ class StudioCLI:
         for name in ("pair", "revoke", "service-install", "service-remove"):
             workerCommands.add_parser(name)
 
+        native = commands.add_parser("native-inbox", help="Manage durable Windows T3 receiving.")
+        nativeCommands = native.add_subparsers(dest="nativeInboxCommand", required=True)
+        for name in ("service-install", "service-remove"):
+            nativeCommands.add_parser(name)
+
         return parser
 
     @classmethod
@@ -161,6 +166,17 @@ class StudioCLI:
 
         config = LocalConfig.load()
         credentials = OAuthCredentials(config)
+
+        if args.command == "native-inbox":
+            executable = StudioInstaller._launcherPath().parent / WindowsNativeInboxService.EXECUTABLE
+            manager = WindowsNativeInboxService(config, executable)
+
+            if args.nativeInboxCommand == "service-install":
+                manager.install()
+            else:
+                manager.remove()
+
+            return
 
         if args.command == "worker":
             if os.name != "nt":

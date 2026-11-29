@@ -9,6 +9,8 @@ from pathlib import Path
 
 from .Auth import OAuthCredentials
 from .Config import LocalConfig
+from .RemoteWorkClient import RemoteWorkClient
+from .T3InboxService import T3InboxService
 from .WorkerBridgeClient import WorkerBridgeClient
 from .WorkerBridgeService import WorkerBridgeService
 from .WorkerPairPage import WorkerPairPage
@@ -20,7 +22,7 @@ class WorkerDesktop:
     @classmethod
     def run(cls) -> None:
         parser = argparse.ArgumentParser(prog="nuwa-studio-worker")
-        parser.add_argument("command", choices=("pair", "serve"))
+        parser.add_argument("command", choices=("pair", "serve", "native-inbox"))
         parser.add_argument("--home", type=Path)
         args = parser.parse_args()
 
@@ -41,6 +43,11 @@ class WorkerDesktop:
         logging.getLogger("httpx").setLevel(logging.WARNING)
 
         credentials = OAuthCredentials(config)
+
+        if args.command == "native-inbox":
+            T3InboxService(config, RemoteWorkClient(credentials)).serve()
+            return
+
         service = WorkerBridgeService(config, WorkerBridgeClient(credentials), WorkerProvider())
 
         if args.command == "serve":

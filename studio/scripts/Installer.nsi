@@ -81,6 +81,10 @@ Section "Install"
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-remove'
   Pop $0
   StrCmp $0 "0" 0 installFailed
+  DetailPrint "Stopping the owned native Inbox service..."
+  nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" native-inbox service-remove'
+  Pop $0
+  StrCmp $0 "0" 0 installFailed
 
   ClearErrors
   SetOverwrite on
@@ -94,6 +98,10 @@ Section "Install"
 
   DetailPrint "Registering windowless Worker startup for the current user..."
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-install'
+  Pop $0
+  StrCmp $0 "0" 0 installFailed
+  DetailPrint "Registering independent T3 Inbox startup..."
+  nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" native-inbox service-install'
   Pop $0
   StrCmp $0 "0" 0 installFailed
 
@@ -140,6 +148,9 @@ SectionEnd
 Section "Uninstall"
   DetailPrint "Stopping and removing the owned Worker task..."
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-remove'
+  Pop $0
+  StrCmp $0 "0" 0 uninstallFailed
+  nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" native-inbox service-remove'
   Pop $0
   StrCmp $0 "0" 0 uninstallFailed
 

@@ -18,7 +18,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from src.Config import LocalConfig
-from src.WorkerServiceManager import WindowsWorkerService, WorkerTaskState
+from src.WorkerServiceManager import WindowsNativeInboxService, WindowsWorkerService, WorkerTaskState
 
 
 @pytest.mark.skipif(
@@ -113,6 +113,20 @@ class TestWindowsSetup:
         pytest.fail("The registered Worker task did not start and reach its exchange loop")
 
     @classmethod
+    def waitForNativeInbox(cls, manager):
+        deadline = time.monotonic() + 45
+        log = LocalConfig.configDir() / "worker-native-inbox.log"
+
+        while time.monotonic() < deadline:
+            if manager.status() == WorkerTaskState.RUNNING and log.is_file():
+                if "T3 native Inbox service started." in log.read_text(encoding="utf-8"):
+                    return
+
+            time.sleep(0.25)
+
+        pytest.fail("The independent native Inbox task did not start.")
+
+    @classmethod
     def waitForUninstall(cls, executable, uninstaller):
         deadline = time.monotonic() + 60
 
@@ -136,6 +150,7 @@ class TestWindowsSetup:
         worker = destination / WindowsWorkerService.EXECUTABLE
         monkeypatch.setenv("NUWA_MCP_HOME", profile.env["NUWA_MCP_HOME"])
         manager = WindowsWorkerService(LocalConfig(), worker)
+        nativeManager = WindowsNativeInboxService(LocalConfig(), worker)
         expectedVersion = version("nuwa-relay-mcp")
         assert setup.is_file(), "Windows Setup must exist before running acceptance"
         claude = Path(os.environ["NUWA_TEST_CLAUDE_CLI"]).resolve()
@@ -155,6 +170,7 @@ class TestWindowsSetup:
         assert executable.is_file()
         assert worker.is_file()
         assert manager.status() == WorkerTaskState.READY
+        self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
 
         # A GUI-subsystem binary starts without allocating a console, and an
@@ -198,6 +214,7 @@ class TestWindowsSetup:
         # Retry the same installer after the running MCP has closed normally.
         profile.run(str(setup), "/S", f"/D={destination}", timeout=300)
         self.waitForWorker(manager, workerLog)
+        self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
         assert self.registration()["DisplayVersion"] == expectedVersion
         assert Path(profile.servers()["nuwa-agent-relay-studio"]["command"]) == executable
@@ -210,6 +227,7 @@ class TestWindowsSetup:
         self.waitForUninstall(executable, uninstaller)
         assert not worker.exists()
         assert manager.status() == WorkerTaskState.ABSENT
+        assert nativeManager.status() == WorkerTaskState.ABSENT
         with pytest.raises(FileNotFoundError):
             winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.PROTOCOL_KEY)
 

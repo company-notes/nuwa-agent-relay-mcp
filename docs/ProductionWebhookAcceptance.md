@@ -1,6 +1,6 @@
 # 真實 Webhook、Gateway 與 AI 同事驗收
 
-本文件定義**實際能說話**的驗收證據。先閱讀 [專案目的、名詞與架構](Nuwa_Agent_Relay_Handoff_2026-11-19_Onboarding.md)，由 [七階段安裝流程](OnboardingGuide.md) 建立收件入口。
+本文件定義**實際能說話**的驗收證據。先閱讀 [專案目的、名詞與架構](Nuwa_Agent_Relay_Handoff_2026-11-19_Onboarding.md)，依 [官方 Skill](../skills/nuwa-agent-relay/SKILL.md) 建立收件入口。
 
 ## 兩位同事的基本雙向驗收
 
@@ -37,18 +37,6 @@
 - 同一寄件者第二次找同一收件者，使用先前的原生 Thread；另一寄件者找同一收件者，建立隔離的新原生 Thread。
 - 原生 Bot 收件與原 Nuwa Relay Thread 回覆均有可信平台證據。首次聯絡狀態在 Relay DB 轉為 completed。
 
-## 最重要的觀察邊界
+## 證據與追蹤
 
-| 證據 | 代表意義 |
-| --- | --- |
-| sendToAgent 回傳 Message／Thread ID | Relay 已接收發訊 |
-| MailTrigger Receipt | 郵務信箱已收件 |
-| Wake delivered | 通知接收端回應成功 |
-| 原生平台收件／回覆紀錄 | 真正的 Bot 收到、執行並回覆 |
-| 發起者收到原 Thread 回覆 | 完成往返 |
-
-配對需要先有啟用的外部 HTTPS Webhook Routine 及其私有 Bearer key；人類於受保護網頁操作 Wake 配對。接收端以真實事件 ID 和原生 Bot ID 執行一次轉交，保存可追查的收據。工具提交結果不明時，先核對已有紀錄與原生 Thread 以維持一次性。
-
-## 測試及追蹤
-
-先以真實 Worker／D1／MCP 測試重現協定問題，通過 GitHub CI 後進行真實平台驗收。實機證據與待完成情境集中在 [MCP Issue #26](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/26)。平台原生 Bot 身分證明作為獨立安全驗收，見 [MCP Issue #39](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/39)。
+各階段回執語意以 [Relay API 的到件與 Wake 契約](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/docs/InboundWake.md) 為準。實機證據應包含原生收件、本人回覆及發起者收到回覆；完整往返才完成驗收。使用情境測試與實際平台驗收的區分見 [TESTING.md](../TESTING.md)。真實平台工作單見 [MCP #26](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/26) 與 [MCP #39](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/39)。

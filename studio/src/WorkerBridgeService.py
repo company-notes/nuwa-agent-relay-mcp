@@ -21,6 +21,11 @@ class WorkerBridgeService:
         self.bridge = bridge
         self.provider = provider
 
+    def authorizationLock(self) -> FileLock:
+        directory = self.config.configDir()
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return FileLock(str(directory / "worker-pair.lock"), timeout=0)
+
     def pair(self, code: str) -> None:
         path = self.config.workerBridgePath()
 
@@ -30,16 +35,19 @@ class WorkerBridgeService:
         route = self.bridge.pair(code)
         self.config.writePrivate(path, {"route": route})
 
-    def _pairing(self) -> dict:
-        path = self.config.workerBridgePath()
-
-        if not path.is_file():
-            raise RuntimeError("Pair Studio with the authorized assistant first.")
-
-        return json.loads(path.read_text(encoding="utf-8"))
+    def pairedRoute(self) -> str | None:
+        try:
+            return json.loads(self.config.workerBridgePath().read_text(encoding="utf-8"))["route"]
+        except FileNotFoundError:
+            return None
 
     def route(self) -> str:
-        return self._pairing()["route"]
+        route = self.pairedRoute()
+
+        if route is None:
+            raise RuntimeError("Pair Studio with the authorized assistant first.")
+
+        return route
 
     def authorizeAssistant(self, identity: dict, webhook: dict | None) -> None:
         status = self.provider.assistantNotification(self.route(), identity, {"webhook": webhook})
@@ -61,9 +69,7 @@ class WorkerBridgeService:
 
     def _execute(self, request: dict, route: str) -> dict:
         try:
-            pairing = self._pairing()
-
-            if pairing["route"] != route:
+            if self.route() != route:
                 raise LocalMCPError("The active Worker authorization changed.")
 
             return self.provider.call(request["name"], request["arguments"], route)

@@ -346,6 +346,7 @@ test('an independently authorized address endpoint preserves the shared office c
   try {
     const endpoint = '/mcp/nuwa/reviewer-b/main';
     const origin = 'https://mcp.agent-relay.company-notes.com';
+
     const metadata = await scenario.application.handle(new Request(origin + '/.well-known/oauth-protected-resource' + endpoint));
     assert.equal(metadata.status, 200);
     assert.equal((await metadata.json() as {resource: string}).resource, origin + endpoint);
@@ -362,6 +363,7 @@ test('an independently authorized address endpoint preserves the shared office c
     assert.equal((await denied('/mcp/nuwa/reviewer-a/main', 'oauth-target')).status, 401);
     assert.equal((await denied('/session-bindings', 'oauth-target')).status, 401);
     assert.equal((await denied('/work-inbox/events', 'oauth-target')).status, 401);
+
     const workAttempt = await scenario.application.handle(new Request(origin + endpoint, {
       method: 'POST', headers: {
         authorization: 'Bearer oauth-target', 'x-nuwa-work-mode': 'codex',
@@ -371,6 +373,7 @@ test('an independently authorized address endpoint preserves the shared office c
 
     const gateway = await scenario.tool('agentAddressEnsureIdentity', {});
     assert.equal(gateway.result.isError, undefined);
+
     const rootBefore = scenario.database.rows.get('a'.repeat(64))!;
 
     scenario.activeLeases.set(SESSION_B, 'runtime_competing_owner');
@@ -378,6 +381,7 @@ test('an independently authorized address endpoint preserves the shared office c
     assert.equal(occupied.result.isError, true);
     assert.equal(scenario.activeLeases.get(SESSION_B), 'runtime_competing_owner');
     assert.equal(scenario.database.rows.size, 1);
+
     scenario.activeLeases.delete(SESSION_B);
 
     const independent = await scenario.tool('agentAddressEnsureIdentity', {}, 'oauth-target', true, undefined, endpoint);

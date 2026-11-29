@@ -135,6 +135,7 @@ function scenarios(skill, onboarding, check) {
         skill.indexOf('## Identity recovery'));
       const direct = dedicated.slice(dedicated.indexOf('B → C'), dedicated.indexOf('A → C'));
       const shared = dedicated.slice(dedicated.indexOf('A → C'));
+
       check(direct.includes('verified direct Wake is retained') &&
         direct.includes('relayGatewayDeclineInvitation') && direct.includes('Omit delegated'),
         'Retain the existing direct receiver and switch only the coworker connection.');

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Empty, Queue
@@ -17,6 +18,9 @@ from mcp.types import Implementation
 from src.Config import LocalConfig
 from src.RemoteWorkClient import RemoteWorkClient
 from src.Server import StudioMCP
+from src.T3InboxService import T3InboxService
+from src.T3ThreadClient import T3ThreadClient, T3WorkRegistration
+from src.T3WorkRegistry import T3WorkRegistry
 
 
 class WorkCredentials:
@@ -185,6 +189,30 @@ class NativeQueue:
     def snapshot(self):
         with self.lock:
             return list(self.submissions)
+
+
+class T3CLI:
+    """Substitute the external T3 host CLI, keeping Studio's command and receipt validation real."""
+
+    def __init__(self, threadID, peer):
+        self.threadID = threadID
+        self.peer = peer
+
+    def run(self, arguments, **kwargs):
+        assert arguments[1] == "thread"
+        assert arguments[3] == self.threadID
+        assert arguments[-1] == "--json"
+        if arguments[2] == "show":
+            assert arguments[4:-1] == ["--messages", "0"]
+            value = {"thread": {"threadId": self.threadID, "archived": False}}
+        else:
+            assert arguments[2] == "send"
+            assert arguments[4:-1] == ["-"]
+            self.peer.send("t3:" + self.threadID, kwargs["input"])
+            value = {"threadId": self.threadID, "delivery": "started",
+                     "messageId": str(uuid4()), "runId": str(uuid4())}
+
+        return subprocess.CompletedProcess(arguments, 0, json.dumps(value), "")
 
 
 class TestNativeWork:
@@ -359,10 +387,23 @@ class TestNativeWork:
         remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
                                   httpx.MockTransport(service.handle), streamConnector=service.connect)
         config = LocalConfig()
+        monkeypatch.setattr("psutil.Process.environ", lambda self: {"T3CODE_THREAD_ID": appThreadID})
+        monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / "t3.exe") if name == "t3" else None)
+        registry = T3WorkRegistry(config)
+        boundary = T3CLI(appThreadID, peer)
+
+        def clientFactory(target):
+            return T3ThreadClient(target, runner=boundary.run)
+
+        background = T3InboxService(config, remote, registry, clientFactory, reconnectDelay=0.05)
+        stop = threading.Event()
+        worker = threading.Thread(target=background.serve, args=(stop,), daemon=True)
+        registration = T3WorkRegistration(registry, lambda: None, clientFactory)
 
         async def scenario():
             claude = Implementation(name="claude-code", version="2.1.332")
-            server = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
+            server = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
+                               t3Registration=registration).createServer()
 
             async with MCPClient(server, client_info=claude) as client:
                 result = await client.call_tool("agentAddressStartWork", {
@@ -378,12 +419,19 @@ class TestNativeWork:
             arrived = await asyncio.to_thread(peer.arrived.wait, 2)
             assert arrived, "A registered T3 work must receive the original message after its provider exits."
             assert len(peer.snapshot()) == 1
+            assert peer.snapshot()[0][0] == "t3:" + appThreadID
             assert message["id"] in peer.snapshot()[0][1]
             assert message["threadId"] in peer.snapshot()[0][1]
             assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
             assert not service.polls
 
-        asyncio.run(scenario())
+        worker.start()
+        try:
+            asyncio.run(scenario())
+        finally:
+            stop.set()
+            worker.join(timeout=10)
+            assert not worker.is_alive()
 
 
     @pytest.mark.parametrize("mode, clientName", [

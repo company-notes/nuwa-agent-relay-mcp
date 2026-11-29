@@ -64,6 +64,10 @@ class LocalConfig:
         return cls.configDir() / "worker-service.stop"
 
     @classmethod
+    def nativeInboxStopPath(cls) -> Path:
+        return cls.configDir() / "native-t3-service.stop"
+
+    @classmethod
     def remoteMCPOrigin(cls, origin: str | None = None) -> str:
         return cls.validateOrigin(origin or os.environ.get("NUWA_MCP_URL", "https://mcp.agent-relay.company-notes.com"))
 

@@ -18,7 +18,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from src.Config import LocalConfig
-from src.WorkerServiceManager import WindowsWorkerService, WorkerTaskState
+from src.WorkerServiceManager import WindowsNativeInboxService, WindowsWorkerService, WorkerTaskState
 
 
 @pytest.mark.skipif(
@@ -136,6 +136,7 @@ class TestWindowsSetup:
         worker = destination / WindowsWorkerService.EXECUTABLE
         monkeypatch.setenv("NUWA_MCP_HOME", profile.env["NUWA_MCP_HOME"])
         manager = WindowsWorkerService(LocalConfig(), worker)
+        nativeManager = WindowsNativeInboxService(LocalConfig(), worker)
         expectedVersion = version("nuwa-relay-mcp")
         assert setup.is_file(), "Windows Setup must exist before running acceptance"
         claude = Path(os.environ["NUWA_TEST_CLAUDE_CLI"]).resolve()
@@ -155,6 +156,7 @@ class TestWindowsSetup:
         assert executable.is_file()
         assert worker.is_file()
         assert manager.status() == WorkerTaskState.READY
+        assert nativeManager.status() == WorkerTaskState.RUNNING
         self.verifyWorkerProtocol(worker)
 
         # A GUI-subsystem binary starts without allocating a console, and an
@@ -210,6 +212,7 @@ class TestWindowsSetup:
         self.waitForUninstall(executable, uninstaller)
         assert not worker.exists()
         assert manager.status() == WorkerTaskState.ABSENT
+        assert nativeManager.status() == WorkerTaskState.ABSENT
         with pytest.raises(FileNotFoundError):
             winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.PROTOCOL_KEY)
 

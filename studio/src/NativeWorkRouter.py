@@ -15,6 +15,7 @@ from .NativeWorkReceiver import NativeWorkReceiver
 from .OpenCodePeer import OpenCodePeer
 from .RemoteWorkClient import RemoteWorkClient
 from .SessionPeer import SessionPeer
+from .T3WorkRegistry import T3BindingError
 
 
 class NativeWorkRouter(Middleware):
@@ -33,12 +34,13 @@ class NativeWorkRouter(Middleware):
     START = {"agentAddressStartWork", "agentAddressSelectSession"}
     WORK_TOOLS = START | {"agentAddressGetStatus", "agentAddressReleaseWork"}
 
-    def __init__(self, config, remote, peer=None, reconnectDelay: float = 5):
+    def __init__(self, config, remote, peer=None, reconnectDelay: float = 5, t3Registration=None):
         self.config = config
         self.remote = remote
         self.peer = peer or SessionPeer()
         self.openCodePeer = peer or OpenCodePeer()
         self.reconnectDelay = reconnectDelay
+        self.t3Registration = t3Registration
         self.receivers = {}
         self.offeredPolicies = set()
         self.lock = asyncio.Lock()
@@ -101,7 +103,7 @@ class NativeWorkRouter(Middleware):
             if opened:
                 self.offeredPolicies.add(policyID)
 
-    async def _start(self, identity: NativeWorkIdentity, result) -> None:
+    async def _start(self, identity: NativeWorkIdentity, result, t3Target=None) -> None:
         data = RemoteWorkClient.value(result)
         sessionID = data.get("sessionID")
 
@@ -114,6 +116,10 @@ class NativeWorkRouter(Middleware):
         # Grok's work identity and manual Inbox are supported; a native
         # submission endpoint must be verified before enabling a receiver.
         if identity.mode == "grok-build":
+            return
+
+        if t3Target is not None:
+            await asyncio.to_thread(self.t3Registration.register, t3Target, sessionID, self.remote.origin)
             return
 
         current = self.receivers.get(identity)
@@ -135,7 +141,14 @@ class NativeWorkRouter(Middleware):
     async def _call(self, identity: NativeWorkIdentity, name: str, arguments: dict):
         if name in self.START or name == "agentAddressReleaseWork":
             async with self.lock:
+                t3Target = None
+                if name in self.START and self.t3Registration is not None:
+                    t3Target = await asyncio.to_thread(self.t3Registration.prepare, identity)
+
                 if name == "agentAddressReleaseWork":
+                    if self.t3Registration is not None:
+                        await asyncio.to_thread(self.t3Registration.release, identity)
+
                     current = self.receivers.pop(identity, None)
                     if current:
                         await asyncio.to_thread(current.stop)
@@ -146,7 +159,7 @@ class NativeWorkRouter(Middleware):
                 )
 
                 if name in self.START and not result.is_error:
-                    await self._start(identity, result)
+                    await self._start(identity, result, t3Target)
 
                 return result
 
@@ -192,6 +205,8 @@ class NativeWorkRouter(Middleware):
 
         try:
             result = await self._call(identity, canonical, arguments)
+        except T3BindingError as error:
+            return ToolResult(content=str(error), is_error=True)
         except Exception:
             if submissionID:
                 return ToolResult(content=f"Relay submission outcome is uncertain. Submission ID: {submissionID}. "

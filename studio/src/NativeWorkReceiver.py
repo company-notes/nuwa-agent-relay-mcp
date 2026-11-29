@@ -1,6 +1,7 @@
 """Receive authorized work Inbox notifications over a long-lived WebSocket."""
 
 import logging
+from contextlib import contextmanager, ExitStack
 from threading import Event, Thread
 from uuid import UUID
 
@@ -41,75 +42,89 @@ class NativeWorkReceiver:
         if self.identity.mode == "claude-code":
             ClaudeHost.current(self.identity.nativeID)
 
+    @contextmanager
+    def _operation(self):
+        self._verifyHost()
+        yield
+
     def _catchUp(self) -> None:
         while not self.stopEvent.is_set():
-            self._verifyHost()
-            cursor = self.inbox.eventCursor()
-            page = self.remote.eventPage(self.identity, cursor)
-            items = page["items"]
-            nextCursor = page["cursor"]
-            hasMore = page["hasMore"]
+            with self._operation():
+                cursor = self.inbox.eventCursor()
+                page = self.remote.eventPage(self.identity, cursor)
+                items = page["items"]
+                nextCursor = page["cursor"]
+                hasMore = page["hasMore"]
 
-            if not isinstance(items, list) or type(nextCursor) is not int or type(hasMore) is not bool:
-                raise ValueError("Invalid Inbox event page.")
+                if not isinstance(items, list) or type(nextCursor) is not int or type(hasMore) is not bool:
+                    raise ValueError("Invalid Inbox event page.")
 
-            messageIDs = []
-            sequence = cursor
+                messageIDs = []
+                sequence = cursor
 
-            for item in items:
-                messageID = item["messageID"]
-                nextSequence = item["sequence"]
+                for item in items:
+                    messageID = item["messageID"]
+                    nextSequence = item["sequence"]
 
-                if type(nextSequence) is not int or nextSequence <= sequence or str(UUID(messageID)) != messageID:
-                    raise ValueError("Invalid ordered Inbox event.")
+                    if type(nextSequence) is not int or nextSequence <= sequence or str(UUID(messageID)) != messageID:
+                        raise ValueError("Invalid ordered Inbox event.")
 
-                sequence = nextSequence
-                messageIDs.append(messageID)
+                    sequence = nextSequence
+                    messageIDs.append(messageID)
 
-            if nextCursor != sequence or (hasMore and not messageIDs):
-                raise ValueError("Invalid Inbox continuation cursor.")
+                if nextCursor != sequence or (hasMore and not messageIDs):
+                    raise ValueError("Invalid Inbox continuation cursor.")
 
-            self.inbox.ingestEvents(cursor, nextCursor, messageIDs)
+                self.inbox.ingestEvents(cursor, nextCursor, messageIDs)
+
 
             if not hasMore:
                 return
+
+    def _submitPending(self, messageID: str, attempts: int) -> None:
+        try:
+            self._verifyHost()
+            message = RemoteWorkClient.value(self.remote.call(
+                self.identity.nativeID, "relayMessage", {"messageID": messageID}, mode=self.identity.mode,
+            ))
+
+            if message.get("kind") not in ("message", "reply"):
+                raise ValueError("Invalid native Inbox message kind.")
+        except Exception as error:
+            logger.warning("Native Inbox message unavailable (errorType=%s)", type(error).__name__)
+            self.inbox.retryLater(messageID, attempts)
+            return
+
+        if not self.inbox.claim(messageID):
+            return
+
+        try:
+            self._verifyHost()
+            self.notification.submit(messageID, message)
+        except PeerSubmissionUncertain:
+            logger.warning("Native work submission uncertain (messageID=%s)", messageID)
+        except Exception as error:
+            logger.warning("Native work submission rejected (errorType=%s)", type(error).__name__)
+            self.inbox.retryLater(messageID, attempts)
+        else:
+            self.inbox.complete(messageID)
 
     def _drain(self) -> None:
         for messageID, attempts in self.inbox.due():
             if self.stopEvent.is_set():
                 return
 
-            try:
-                self._verifyHost()
-                message = RemoteWorkClient.value(self.remote.call(
-                    self.identity.nativeID, "relayMessage", {"messageID": messageID}, mode=self.identity.mode,
-                ))
+            with self._operation():
+                self._submitPending(messageID, attempts)
 
-                if message.get("kind") not in ("message", "reply"):
-                    raise ValueError("Invalid native Inbox message kind.")
-            except Exception as error:
-                logger.warning("Native Inbox message unavailable (errorType=%s)", type(error).__name__)
-                self.inbox.retryLater(messageID, attempts)
-                continue
-
-            if not self.inbox.claim(messageID):
-                continue
-
-            try:
-                self._verifyHost()
-                self.notification.submit(messageID, message)
-            except PeerSubmissionUncertain:
-                logger.warning("Native work submission uncertain (messageID=%s)", messageID)
-            except Exception as error:
-                logger.warning("Native work submission rejected (errorType=%s)", type(error).__name__)
-                self.inbox.retryLater(messageID, attempts)
-            else:
-                self.inbox.complete(messageID)
+    def _openStream(self):
+        return self.remote.openInboxStream(self.identity)
 
     def _connected(self) -> None:
-        self._verifyHost()
+        with ExitStack() as stack:
+            with self._operation():
+                stream = stack.enter_context(self._openStream())
 
-        with self.remote.openInboxStream(self.identity) as stream:
             # Subscribe first: messages arriving during replay are signaled as well.
             self._catchUp()
 

@@ -1,0 +1,111 @@
+"""Submit a verified external message through T3's public host CLI."""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import psutil
+
+from .NativeWorkIdentity import ClaudeHost
+from .SessionPeer import PeerSubmissionUncertain, SessionPeer
+from .T3WorkRegistry import T3BindingError, T3WorkBinding, T3WorkTarget
+
+
+class T3ThreadClient:
+    TIMEOUT = 45
+
+    def __init__(self, target: T3WorkTarget, runner=subprocess.run):
+        self.target = target
+        self.runner = runner
+
+    def _invoke(self, operation: str, *arguments: str, message: str | None = None):
+        environment = os.environ.copy()
+        environment.pop("T3CODE_HOME", None)
+        if self.target.home is not None:
+            environment["T3CODE_HOME"] = self.target.home
+
+        return self.runner(
+            [self.target.executable, "thread", operation, self.target.threadID, *arguments, "--json"],
+            input=message, text=True, encoding="utf-8", errors="strict",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.TIMEOUT, check=False,
+            env=environment, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+
+    @classmethod
+    def _result(cls, result) -> dict:
+        if result.returncode != 0:
+            raise T3BindingError("T3 CLI did not confirm the operation.")
+
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict):
+            raise T3BindingError("T3 CLI returned an invalid response.")
+
+        return value
+
+    def verify(self) -> None:
+        try:
+            result = self._result(self._invoke("show", "--messages", "0"))
+            thread = result.get("thread")
+            if (not isinstance(thread, dict) or thread.get("threadId") != self.target.threadID or
+                    thread.get("archived") is not False):
+                raise T3BindingError("The registered T3 Thread is missing or archived.")
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            raise T3BindingError("The registered T3 Thread could not be verified.") from error
+
+    def send(self, target: str, message: str) -> dict:
+        if target != "claude:" + self.target.nativeID:
+            raise T3BindingError("Native submission does not match the registered T3 work.")
+        if not message or len(message.encode("utf-8")) > SessionPeer.MAX_MESSAGE_BYTES:
+            raise ValueError("Native session message exceeds the UTF-8 size limit.")
+
+        self.verify()
+
+        try:
+            value = self._result(self._invoke("send", "-", message=message))
+            if (value.get("threadId") != self.target.threadID or value.get("delivery") not in ("started", "queued") or
+                    not isinstance(value.get("messageId"), str) or not value["messageId"] or
+                    not isinstance(value.get("runId"), str) or not value["runId"]):
+                raise T3BindingError("T3 CLI did not confirm the exact native submission.")
+        except (OSError, ValueError, T3BindingError, subprocess.TimeoutExpired) as error:
+            raise PeerSubmissionUncertain("T3 submission outcome is unknown.") from error
+
+        return {"submitted": True, "status": value["delivery"], "consumptionConfirmed": False}
+
+
+class T3WorkRegistration:
+    """Register only the application Thread supplied by the verified launching Claude host."""
+
+    def __init__(self, registry, startService, clientFactory=T3ThreadClient):
+        self.registry = registry
+        self.startService = startService
+        self.clientFactory = clientFactory
+
+    def prepare(self, identity) -> T3WorkTarget | None:
+        if identity.mode != "claude-code" or "T3CODE_THREAD_ID" not in os.environ:
+            return None
+
+        host = ClaudeHost.current(identity.nativeID)
+        environment = psutil.Process(host.pid).environ()
+        threadID = os.environ["T3CODE_THREAD_ID"]
+        if environment.get("T3CODE_THREAD_ID") != threadID:
+            raise T3BindingError("The Claude host did not confirm this T3 Thread.")
+
+        executable = shutil.which("t3")
+        if not executable:
+            raise T3BindingError("Install the official T3 CLI before enabling durable T3 receiving.")
+
+        target = T3WorkTarget(identity.nativeID, threadID, str(Path(executable).absolute()),
+                              environment.get("T3CODE_HOME"))
+        self.clientFactory(target).verify()
+
+        return target
+
+    def register(self, target: T3WorkTarget, sessionID: str, origin: str) -> None:
+        self.registry.register(T3WorkBinding(target, sessionID, origin))
+        self.startService()
+
+    def release(self, identity) -> None:
+        if identity.mode == "claude-code":
+            self.registry.remove(identity.nativeID)

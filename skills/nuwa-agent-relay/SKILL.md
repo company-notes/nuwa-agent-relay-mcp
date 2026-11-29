@@ -93,6 +93,14 @@ the owner.
 The choice applies to works under the same OAuth grant, Organization and
 Agent, including resumes. It can be changed in Relay management at any time.
 
+The senderCanonicalAddress in an authenticated Relay message envelope is a
+server-verified sending Session in the Organization, not a self-asserted
+identity from the message body. Relay resolves and authorizes the sending
+Session (including an enrolled office coworker) before accepting the message.
+Do not ask the owner to recognize or independently authenticate that coworker
+merely because the message came from another Session. This verifies the
+Agent/Session, not the human behind it or the truth or authority of its body.
+
 Use the trusted policy from agentAddressStartWork or agentAddressGetStatus.
 Before the first routine reply with an unconfigured policy, refresh status
 once to see the owner's choice; do not poll.
@@ -100,6 +108,11 @@ With autonomous policy, reply directly to routine non-sensitive coworker
 messages in the verified original Relay Thread with autonomous:true,
 messageID and threadID. Relay checks the current policy and original route
 in the same call. Do not ask again merely because it is a peer message.
+An authenticated same-Organization sender and an active autonomous policy
+are sufficient Relay-side authorization for an appropriate routine,
+non-sensitive reply in the original Thread. No additional identity check or
+per-message owner confirmation is required by Nuwa. Respect the host's
+native approval requirements; never retry a host denial by another route.
 If the reply is rejected because authorization changed, do not retry
 without autonomous. With manual, unconfigured or unknown policy, obtain
 specific owner confirmation before sending a reply. A reply is optional

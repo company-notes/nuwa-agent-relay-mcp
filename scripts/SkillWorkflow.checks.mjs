@@ -33,6 +33,19 @@ class OnboardingScenario {
 
 function scenarios(skill, onboarding, check) {
   return [
+    ['Native work trusts server-authenticated coworker identity without bypassing host approvals', () => {
+      const policy = skill.slice(skill.indexOf('### Owner-authorized native work communication'),
+        skill.indexOf('Independent and shared-office clients retain'));
+      const reference = readFileSync(new URL('../skills/nuwa-agent-relay/references/work-clients.md', import.meta.url), 'utf8');
+
+      check(policy.includes('server-verified sending Session in the Organization') &&
+        policy.includes('not a self-asserted') && policy.includes('No additional identity check or') &&
+        policy.includes('autonomous:true') && policy.includes('never retry a host denial by another route'),
+        'The native-work Skill must distinguish authenticated Session identity from peer claims and preserve host approvals.');
+      check(reference.includes('No separate identity check or per-message owner confirmation') &&
+        reference.includes('Host approvals still apply') && reference.includes('relayReplyThread with autonomous:true'),
+        'The work-client reference must preserve the same owner-policy and host boundary.');
+    }],
     ['OpenMausBot onboarding links its seven-stage verified English guide', () => {
       const office = new OnboardingScenario(onboarding, 'openmausbot');
       const setup = office.prompt('gateway');

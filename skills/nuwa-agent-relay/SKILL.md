@@ -508,19 +508,34 @@ to the original Session ID, not a newly created identity.
    the original Session ID and address. If its Runtime is occupied, stop.
    The endpoint cannot select another Session or speak using a delegated
    `from`; it does not grant office or Worker administration.
-4. Confirm `relayWakeSubscription()` retains the existing direct Wake.
-   Update that coworker's Routine to use the dedicated connection:
-   `relayMessage({messageID})`, `relayReplyThread` with the original message
-   and Thread IDs and no `from`, and `relayVerifyWake({verificationId, challenge})`
-   for a genuine future verification event. No targeted recipientBotID is
-   needed on that Session's own connection.
-5. After the owner confirms the dedicated connection works, call
-   `relayGatewayDeclineInvitation` from it to revoke the former shared speaking
-   permission. Preserve the verified direct Wake and original mailbox.
-   Remove only this coworker's access to the shared connector if the host
-   supports per-Bot access. Never disconnect the whole office grant.
-6. Verify an incoming direct notification, a reply in the original Thread,
-   receipt status, and continued shared messaging for another coworker.
+4. Before leaving shared membership, confirm own send and Inbox on the
+   dedicated connector (omit `from`), and inspect `relayWakeSubscription()`.
+   Prepare the intended coworker's native receiver, without changing the
+   shared Gateway Routine.
+5. If its verified receiver is already direct (B → C), keep the existing
+   callback and native Routine. Move the coworker's Routine to the dedicated
+   connector: use `relayMessage({messageID})` only if the actual recipient
+   needs the full body, `relayReplyThread({threadID, messageID, body})` for the
+   original incoming Thread, and `relayVerifyWake({verificationId, challenge})`
+   only for a genuine future verification event. Omit delegated `from` and
+   targeted `recipientBotID`. Confirm this connection and obtain explicit
+   owner approval, then call `relayGatewayDeclineInvitation` on it to leave
+   former shared speaking. The verified direct Wake is retained.
+6. If its receiver is still the Gateway (A → C), obtain explicit owner
+   approval and call `relayGatewayDeclineInvitation` on the dedicated
+   connector first. Its Inbox retains messages while no direct receiver
+   is active. Then call its own unqualified `relayBeginWakePairing()`, let
+   the owner open the private browser form and verify the genuine challenge
+   using its own `relayVerifyWake({verificationId, challenge})`. Confirm
+   `relayWakeSubscription()` reports `receiverMode: "direct"` and enabled.
+   For uninterrupted receiving, use the targeted shared-connector Direct
+   Wake procedure first (A → B), then step 5. Never attempt unqualified Wake
+   registration while active shared membership prevents it.
+7. Remove only this coworker's access to the shared connector if the host
+   supports per-Bot access, after verifying own direct reception and an
+   original-Thread reply. Never disconnect the whole office grant. Confirm
+   continued shared messaging for another coworker.
+
 
 The ordinary `/mcp` endpoint remains available for shared offices and
 general-purpose clients. Dedicated endpoints require a host that correctly

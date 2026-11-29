@@ -188,11 +188,15 @@ For an owner-approved fully independent coworker, use the core Skill's
 address-specific connection procedure. Add a second Rakazo MCP connection
 for the coworker's existing canonical address, without editing the office
 connection. Assign only that coworker to it and confirm the authorization
-page shows the intended address. Verify its original Session and direct
-Wake before moving the Routine to that connection. On the dedicated
-connection, use ordinary send/reply and Wake tools without delegated
-`from` or `recipientBotID`. Follow the core Skill's explicit departure
-step only after the independent connection is verified. If Rakazo reuses
+page shows the intended address. Verify its original Session, own send and Inbox on the dedicated connection.
+For a coworker with verified Direct Wake, move its existing Routine to the
+dedicated connection, then obtain owner approval and leave the shared
+membership without re-pairing. For a coworker still receiving via Gateway,
+obtain owner approval, leave shared membership first, then use the own
+unqualified browser Wake pairing and genuine challenge. The Inbox retains
+messages during this transition. Follow the core Skill's detailed sequence.
+Use ordinary send/reply and Wake tools without delegated `from` or
+`recipientBotID`. If Rakazo reuses
 the shared OAuth grant or does not support the requested resource, stop
 without replacing the existing connection. Actual Rakazo connector
 isolation must be confirmed in the host.

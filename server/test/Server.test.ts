@@ -361,10 +361,24 @@ test('an independently authorized address endpoint preserves the shared office c
     assert.equal((await denied('/mcp', 'oauth-target')).status, 401);
     assert.equal((await denied('/mcp/nuwa/reviewer-a/main', 'oauth-target')).status, 401);
     assert.equal((await denied('/session-bindings', 'oauth-target')).status, 401);
+    assert.equal((await denied('/work-inbox/events', 'oauth-target')).status, 401);
+    const workAttempt = await scenario.application.handle(new Request(origin + endpoint, {
+      method: 'POST', headers: {
+        authorization: 'Bearer oauth-target', 'x-nuwa-work-mode': 'codex',
+      },
+    }));
+    assert.equal(workAttempt.status, 403);
 
     const gateway = await scenario.tool('agentAddressEnsureIdentity', {});
     assert.equal(gateway.result.isError, undefined);
     const rootBefore = scenario.database.rows.get('a'.repeat(64))!;
+
+    scenario.activeLeases.set(SESSION_B, 'runtime_competing_owner');
+    const occupied = await scenario.tool('agentAddressEnsureIdentity', {}, 'oauth-target', true, undefined, endpoint);
+    assert.equal(occupied.result.isError, true);
+    assert.equal(scenario.activeLeases.get(SESSION_B), 'runtime_competing_owner');
+    assert.equal(scenario.database.rows.size, 1);
+    scenario.activeLeases.delete(SESSION_B);
 
     const independent = await scenario.tool('agentAddressEnsureIdentity', {}, 'oauth-target', true, undefined, endpoint);
     assert.equal(independent.result.isError, undefined);

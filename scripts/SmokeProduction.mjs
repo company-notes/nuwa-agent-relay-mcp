@@ -110,17 +110,19 @@ assert.equal(sessionRouter.status, 200, 'The official Session Router Skill must 
 assert.match(sessionRouter.headers.get('content-type') || '', /text\/markdown/);
 const sessionRouterText = await sessionRouter.text();
 assert.match(sessionRouterText, /name: session-router/);
-assert.match(sessionRouterText, /首次連接 Worker 與自動完成通知一併授權/);
+assert.match(sessionRouterText, /Respond in the user's preferred language/);
+assert.doesNotMatch(sessionRouterText, /\p{Script=Han}/u);
+assert.match(sessionRouterText, /authorize initial Worker connection and automatic completion notifications together/);
 assert.match(sessionRouterText, /registered=true/);
 assert.match(sessionRouterText, /assistantIdentity/);
-assert.match(sessionRouterText, /已配對但離線時仍須先建立或核對自己的 Webhook Routine/);
-assert.match(sessionRouterText, /Rakazo 不得使用 Agent Address 手動模式/);
-assert.match(sessionRouterText, /不得呼叫 Computer Use/);
+assert.match(sessionRouterText, /If paired but offline, still create or verify your own Webhook Routine first/);
+assert.match(sessionRouterText, /Rakazo must not use Agent Address manual mode/);
+assert.match(sessionRouterText, /Do not invoke Computer Use/);
 assert.match(sessionRouterText, /notificationBound=true/);
-assert.match(sessionRouterText, /同一已核對 OAuth 連線內的助理可以接續彼此的 Job/);
-assert.match(sessionRouterText, /續作被拒絕、忙碌或結果不明時，不得改呼叫/);
-assert.match(sessionRouterText, /不同 Bot 可以共享 Worker/);
-assert.match(sessionRouterText, /不需要另外安裝 Nuwa Agent Relay Skill/);
+assert.match(sessionRouterText, /Assistants within the same verified OAuth connection can continue one another's Jobs/);
+assert.match(sessionRouterText, /If continuation is rejected, busy or uncertain, do not call/);
+assert.match(sessionRouterText, /Different Bots can share a Worker/);
+assert.match(sessionRouterText, /no separate Nuwa Agent Relay Skill installation is required/);
 
 const skill = await request('/skills/nuwa-agent-relay/SKILL.md');
 assert.equal(skill.status, 200, 'Skill installation entrypoint must remain reachable.');

@@ -24,7 +24,8 @@ class T3WorkTarget:
 
     def __post_init__(self):
         NativeWorkIdentity.canonicalID(self.nativeID)
-        if not isinstance(self.threadID, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", self.threadID):
+        # T3 uses namespaced IDs for MCP-launched Threads; the host CLI verifies the exact ID.
+        if not isinstance(self.threadID, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}", self.threadID):
             raise T3BindingError("T3 did not provide a valid application Thread ID.")
 
         if not isinstance(self.executable, str) or not Path(self.executable).is_absolute():

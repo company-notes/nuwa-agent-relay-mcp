@@ -383,6 +383,7 @@ class TestNativeWork:
         nativeID = str(uuid4())
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
+
         records = tmp_path / "claude" / "sessions"
         records.mkdir(parents=True)
         record = records / f"{os.getppid()}.json"
@@ -393,10 +394,12 @@ class TestNativeWork:
         remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
                                   httpx.MockTransport(service.handle), streamConnector=service.connect)
         config = LocalConfig()
+
         monkeypatch.setattr("psutil.Process.environ", lambda self: {"T3CODE_THREAD_ID": appThreadID})
         which = shutil.which
         monkeypatch.setattr("shutil.which", lambda name, *args, **kwargs: str(tmp_path / "t3.exe")
                             if name == "t3" else which(name, *args, **kwargs))
+
         registry = T3WorkRegistry(config)
         boundary = T3CLI(appThreadID, peer)
 

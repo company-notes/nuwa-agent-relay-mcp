@@ -372,13 +372,18 @@ class TestNativeWork:
         asyncio.run(scenario())
 
 
-    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch):
-        """Regression: a T3 provider may exit while its durable work still receives messages."""
+    @pytest.mark.parametrize("appThreadID", [
+        "4f4c2c09-2140-4e56-8dfb-274281d12c5c",
+        "mcp:launch:" + "0123456789abcdef" * 4,
+    ], ids=["desktop-thread", "mcp-launched-thread"])
+    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID):
+        """Regression: upgrading an existing T3 work must preserve its exact route after provider exit."""
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-        nativeID, appThreadID = str(uuid4()), str(uuid4())
+        nativeID = str(uuid4())
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
+
         records = tmp_path / "claude" / "sessions"
         records.mkdir(parents=True)
         record = records / f"{os.getppid()}.json"
@@ -389,10 +394,12 @@ class TestNativeWork:
         remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
                                   httpx.MockTransport(service.handle), streamConnector=service.connect)
         config = LocalConfig()
+
         monkeypatch.setattr("psutil.Process.environ", lambda self: {"T3CODE_THREAD_ID": appThreadID})
         which = shutil.which
         monkeypatch.setattr("shutil.which", lambda name, *args, **kwargs: str(tmp_path / "t3.exe")
                             if name == "t3" else which(name, *args, **kwargs))
+
         registry = T3WorkRegistry(config)
         boundary = T3CLI(appThreadID, peer)
 
@@ -422,13 +429,28 @@ class TestNativeWork:
                 return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
                                  t3Registration=registration).createServer()
 
-            async with MCPClient(server(), client_info=claude) as client:
+            legacy = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
+            async with MCPClient(legacy, client_info=claude) as client:
                 result = await client.call_tool("agentAddressStartWork", {
                     "sessionName": "pomodoro-focus-tool", "sessionDisplayName": "Pomodoro",
                 })
+                original = json.loads(result.content[0].text)
+                assert original["canonical"] == "nuwa/claude-code/pomodoro-focus-tool"
+                assert original["created"] is True
+
+            assert not registry.path.exists(), "The existing work predates durable T3 registration"
+
+            async with MCPClient(server(), client_info=claude) as client:
+                result = await client.call_tool("agentAddressStartWork", {}, raise_on_error=False)
+                assert not result.is_error, f"Upgraded T3 work must resume with its original Thread ID: {result.content}"
                 started = json.loads(result.content[0].text)
-                assert started["canonical"] == "nuwa/claude-code/pomodoro-focus-tool"
-                assert started["created"] is True
+                assert started["canonical"] == original["canonical"]
+                assert started["sessionID"] == original["sessionID"]
+                assert started["created"] is False
+
+                binding = T3WorkRegistry(config).bindings()[nativeID]
+                assert binding.target.threadID == appThreadID, "The exact T3 Thread ID must survive persistence"
+                assert binding.sessionID == original["sessionID"]
 
             # T3 released the provider and the stdio MCP without a work suspension.
             # No foreground client is available to call agentAddressStartWork again.

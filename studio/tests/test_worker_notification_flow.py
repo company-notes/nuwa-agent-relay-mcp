@@ -448,6 +448,7 @@ class SeparateWorkerConnections(CombinedWorkerAuthorizationFlow):
                 "task": "Build a walking tracker", "requestId": "separate-start",
                 "assistantIdentity": self.FIRST,
             })
+
             assert started["notificationBound"] is True
             jobID = started["job"]["jobId"]
             self.gateway.exchange({"jobId": jobID})

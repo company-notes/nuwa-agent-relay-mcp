@@ -28,6 +28,7 @@ class WorkerConnectionRegistry:
             raise ValueError("Invalid Worker connection registry.")
 
         connections = data["connections"]
+
         if not isinstance(connections, dict) or not all(
             self.validRoute(route) and isinstance(revision, str) and
             (revision == "legacy" or re.fullmatch(r"[a-f0-9]{32}", revision))

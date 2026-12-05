@@ -236,8 +236,8 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
                 tab.goto(server.url)
 
                 assert tab.locator('[name="assistantIdentity"]').count() == 1, "One shared connection needs per-assistant authorization."
-                if code:
-                    tab.locator("#pairing-code").fill(code)
+                connection = code or self._tool("worker_provider_status", {})["connectionID"]
+                tab.locator("#pairing-code").fill(connection)
 
                 if retry:
                     self._fillAuthorization(tab, identity, "incorrect-test-key")

@@ -284,7 +284,7 @@ def test_studio_reconnects_without_replaying_an_uncertain_dispatch(tmp_path, mon
     with WorkerScenario() as local:
         service = WorkerBridgeService(LocalConfig(), remote.client, local.provider)
         service.pair(remote.CODE)
-        service.authorizeAssistant(local.IDENTITY, local.WEBHOOK)
+        service.authorizeAssistant(local.IDENTITY, local.WEBHOOK, remote.ROUTE)
         assert service.route() == remote.ROUTE
 
         remote.send("work_start", args)
@@ -331,7 +331,7 @@ def test_paired_studio_routes_only_registered_assistant_work(tmp_path, monkeypat
         assert remote.results[-1]["result"]["isError"] is True
         assert local.jobs == {}
 
-        service.authorizeAssistant(local.IDENTITY, local.WEBHOOK)
+        service.authorizeAssistant(local.IDENTITY, local.WEBHOOK, remote.ROUTE)
         remote.send("worker_notification_status", identity)
         service.exchange(service.route())
 
@@ -556,10 +556,10 @@ def test_owner_reopens_abandoned_authorization_and_registers_another_assistant(t
 
             # A form opened before the first authorization must not reuse a stale code.
             assert "Studio connection authorized" not in second.submit()
-            assert second.tab.locator("#pairing-code").count() == 0
+            assert second.tab.locator("#pairing-code").count() == 1
             assert startup.started == 1
 
-            second.fill(secondIdentity)
+            second.fill(secondIdentity, remote.ROUTE)
             assert "Studio connection authorized" in second.submit()
             secondRun.result(timeout=10)
 
@@ -624,7 +624,7 @@ def test_concurrent_authorization_submissions_report_busy_without_replacing_the_
             assert "Studio connection authorized" in pending.result(timeout=10).text
 
             assert second.client.get(second.url).status_code == 200
-            del secondFields["code"]
+            secondFields["code"] = remote.ROUTE
 
             assert "Studio connection authorized" in second.submit(secondFields).text
 

@@ -82,7 +82,6 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
 
         connection = (f"<p>Worker connection {self.authorizedRoute} selected. Retry its notification fields.</p>"
                       if self.authorizedRoute else self.CODE)
-
         sharing = self.WORK_SHARING if self.formRoutes else ""
 
         return self.INTRO + connection + sharing + self.WEBHOOK + self.CANCEL

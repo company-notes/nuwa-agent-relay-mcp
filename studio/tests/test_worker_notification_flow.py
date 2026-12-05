@@ -81,6 +81,22 @@ class ScenarioProcess:
         assert status == 0, "The scenario fixture must shut down cleanly."
 
 
+class ScenarioTLSTransport(httpx.BaseTransport):
+    """Use independent real TLS exchanges, as the installed Studio does."""
+
+    def __init__(self, context):
+        self.context = context
+
+    def handle_request(self, request):
+        with httpx.HTTPTransport(verify=self.context, trust_env=False) as transport:
+            response = transport.handle_request(request)
+            body = response.read()
+            response.close()
+
+        return httpx.Response(response.status_code, headers=response.headers, content=body,
+                              extensions=response.extensions)
+
+
 class WorkerNotificationFlow:
     REPO = Path(__file__).resolve().parents[2]
     RECEIVER_KEY = "disposable-notification-test-key"
@@ -120,7 +136,7 @@ class WorkerNotificationFlow:
             self.executor = self.stack.enter_context(ThreadPoolExecutor(max_workers=1))
             bridge = WorkerBridgeClient(
                 StaticBearerCredential("oauth-b"), origin=origin,
-                transport=httpx.HTTPTransport(verify=context, trust_env=False),
+                transport=ScenarioTLSTransport(context),
             )
             local = LocalMCPClient(self.gateway.info["address"] + "/mcp", lambda: self.gateway.info["clientToken"])
             self.service = WorkerBridgeService(LocalConfig(), bridge, WorkerProvider(local))
@@ -145,7 +161,7 @@ class WorkerNotificationFlow:
             return message.get("result", message.get("error"))
 
         result = message["result"]
-        assert result.get("isError") is not True, method
+        assert result.get("isError") is not True, result
 
         return result
 

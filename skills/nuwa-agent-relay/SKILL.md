@@ -168,8 +168,9 @@ canonical Agent Address. On webhook-capable clients create and verify
 your native receiver before issuing a one-time Worker code. Worker access,
 assistant identity and notification settings are authorized together on
 the local Studio page. No separate notification preference question is
-needed. An already paired Worker can register another assistant without
-a new pairing code. Even when a paired Worker is offline, prepare the
+needed. An already paired OAuth connection can register another assistant
+using its exact connectionID without a new pairing code. Separate OAuth
+connections require their own code; never silently reuse another connection. Even when a paired Worker is offline, prepare the
 native receiver before the owner handoff; registration is then unknown.
 Rakazo, OpenMausBot and GrokBot must use their own Bot identity and
 webhook, not the Agent Address manual mode.
@@ -178,9 +179,12 @@ Multiple trusted assistants can share the same OAuth grant. A Bot ID or
 Agent Address is routing metadata, not authenticated Bot identity.
 Use your own assistantIdentity: type=bot, platform and botId, or
 type=agentAddress and address when there is no Bot ID. Never guess or
-use another assistant's identity. Different OAuth grants remain isolated.
+use another assistant's identity. Different OAuth connections retain separate
+transport and notifications. Only the local owner may explicitly approve
+cross-connection Job continuation; by default it is denied.
 
-Provide the owner authorizationURL, the code when unpaired, and the
+Provide the owner authorizationURL, pairingCode when unpaired or the exact
+connectionID from worker_provider_status when paired, and the
 actual assistantIdentity JSON (type, platform, botId for Bots) for copying,
 plus the actual webhook URL, header and key location. Do not hand off
 incomplete settings; report the real native receiver blocker instead. The owner enters these and the

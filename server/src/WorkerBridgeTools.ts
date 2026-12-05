@@ -19,7 +19,7 @@ export class WorkerBridgeTools extends MCPToolSet {
     'On an explicit connection request, prepare your own stable assistant identity and native receiver before handing off. ' +
     'Rakazo: use schedule_list and schedule_create (webhook-only, on: { webhook: true }) to create or verify your own Routine even if the Worker is paired but offline. ' +
     'OpenMausBot and GrokBot likewise use their own native webhook receiver. A Bot identity requires type, platform, botId. Never use Agent Address manual mode for these Bots. ' +
-    'In chat give the owner the clickable authorizationURL, complete actual assistantIdentity JSON, exact Webhook URL and the key header and location in the native management UI; never ask for the key in chat. ' +
+    'In chat give the owner the clickable authorizationURL, complete actual assistantIdentity JSON, exact Webhook URL and the key header and location in the native management UI; never ask for the key in chat. Provide the one-time pairingCode if unpaired, or the exact connectionID from status if paired. A connectionID selects an already authorized connection, not a credential. ' +
     'If receiver creation is blocked, report the actual blocker instead of giving an incomplete handoff. ' +
     'Only clients without a Bot ID and without webhook capability use Agent Address manual mode.';
 
@@ -38,13 +38,13 @@ export class WorkerBridgeTools extends MCPToolSet {
       async () => {
         const state = await this.bridge.catalog();
         const pairingGuidance = state.paired
-          ? ' Worker already paired: do not request another pairing code.'
+          ? ' Worker already paired: give the owner this connectionID; do not request another pairing code.'
           : ' Worker unpaired: after preparing the receiver, call worker_provider_pair.';
         const onlineGuidance = state.online
           ? ' Check worker_notification_status({assistantIdentity}) before deciding whether owner authorization is needed.'
           : ' Worker offline: registration cannot be checked. Native receiver preparation is independent of Worker availability.';
 
-        return { paired: state.paired, online: state.online, tools: state.tools.map((tool) => tool.name),
+        return { paired: state.paired, online: state.online, tools: state.tools.map((tool) => tool.name), connectionID: state.connectionID,
           authorizationURL: WorkerPairingPage.authorizationURL(request.url),
           authorizationInstructions: WorkerBridgeTools.ownerHandoff + pairingGuidance + onlineGuidance };
       });

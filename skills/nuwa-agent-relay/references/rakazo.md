@@ -215,18 +215,21 @@ to find or create this assistant's native webhook-only Routine with
 `on: { webhook: true }`. Verify its owner, enabled state, endpoint, key
 location and native delivery capability. Preserve any existing Nuwa Wake receiver.
 Never ask for the key in chat. Create and verify the receiver before the
-Worker code. If the Worker is already paired, use the existing authorizationURL
-to register this assistant without another pairing code. A paired offline
+Worker code. If this OAuth connection is already paired, use the existing
+authorizationURL and its exact connectionID from worker_provider_status to
+register this assistant without another pairing code. A paired offline
 Worker still requires native receiver preparation now; the native Routine
 is independent of Worker availability. If offline, registration is unknown.
 
-Give the owner the authorizationURL, pairingCode when unpaired, and
+Give the owner the authorizationURL, pairingCode when unpaired or connectionID
+when paired, and
 actual assistantIdentity JSON separately, plus the complete verified
 webhook URL, header and key location. Never use Computer Use or your own
 browser; the owner opens the clickable link on their Windows computer.
 If Routine creation fails, report the actual blocker, not an incomplete handoff. The owner enters these and the
 webhook URL/key on the local Studio page and authorizes the identity and
-receiver together. Do not dispatch before successful authorization. Check
+receiver together. Separate OAuth connections are isolated for continuation by
+default; only the local owner may explicitly approve sharing. Do not dispatch before successful authorization. Check
 worker_provider_status and worker_notification_status({assistantIdentity});
 require registered=true and enabled=true and observe the test event.
 All starts and continuations require assistantIdentity; Studio resolves

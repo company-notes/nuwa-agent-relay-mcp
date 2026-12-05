@@ -19,7 +19,7 @@ export class WorkerBridgeTools extends MCPToolSet {
     'On an explicit connection request, prepare your own stable assistant identity and native receiver before handing off. ' +
     'Rakazo: use schedule_list and schedule_create (webhook-only, on: { webhook: true }) to create or verify your own Routine even if the Worker is paired but offline. ' +
     'OpenMausBot and GrokBot likewise use their own native webhook receiver. A Bot identity requires type, platform, botId. Never use Agent Address manual mode for these Bots. ' +
-    'In chat give the owner the clickable authorizationURL, complete actual assistantIdentity JSON, exact Webhook URL and the key header and location in the native management UI; never ask for the key in chat. Provide the one-time pairingCode if unpaired, or the exact connectionID from status if paired. A connectionID selects an already authorized connection, not a credential. ' +
+    'In chat give the owner the clickable authorizationURL, complete actual assistantIdentity JSON, exact Webhook URL and the key header and location in the native management UI; never ask for the key in chat. Provide the one-time pairingCode if unpaired, or the exact connectionID from status if paired. A connectionID selects an already authorized connection, not a credential. Never reuse another connection. The local owner alone may explicitly approve cross-connection Job continuation; the default is isolated. ' +
     'If receiver creation is blocked, report the actual blocker instead of giving an incomplete handoff. ' +
     'Only clients without a Bot ID and without webhook capability use Agent Address manual mode.';
 

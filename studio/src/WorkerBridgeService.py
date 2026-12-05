@@ -1,6 +1,8 @@
 """Run the approved local MCP Provider independently of native work threads."""
 
 import logging
+import time
+from enum import Enum
 from threading import Event, Thread
 from uuid import UUID
 
@@ -13,6 +15,12 @@ from .WorkerConnectionRegistry import WorkerConnectionRegistry
 
 
 logger = logging.getLogger(__name__)
+
+
+class WorkerSharingMode(str, Enum):
+    KEEP = "keep"
+    SHARE = "share"
+    ISOLATE = "isolate"
 
 
 class WorkerBridgeService:
@@ -49,9 +57,22 @@ class WorkerBridgeService:
 
         return next(iter(routes))
 
-    def authorizeAssistant(self, identity: dict, webhook: dict | None, route: str) -> None:
+    def authorizeAssistant(self, identity: dict, webhook: dict | None, route: str,
+                           sharing: WorkerSharingMode = WorkerSharingMode.KEEP) -> None:
         self.connections.require(route)
-        status = self.provider.assistantNotification(route, identity, {"webhook": webhook})
+        settings = {"webhook": webhook}
+
+        if sharing == WorkerSharingMode.SHARE:
+            peers = [peer for peer in self.pairedRoutes() if peer != route]
+
+            if not peers:
+                raise LocalMCPError("No other authorized Worker connection is available to share.")
+
+            settings["sharedConnections"] = peers
+        elif sharing == WorkerSharingMode.ISOLATE:
+            settings["sharedConnections"] = []
+
+        status = self.provider.assistantNotification(route, identity, settings)
 
         if not status["registered"] or status["enabled"] != (webhook is not None):
             raise LocalMCPError("Gateway did not confirm the assistant registration.")
@@ -162,7 +183,7 @@ class WorkerBridgeService:
                         worker.start()
 
                     # Observe local owner authorizations, never poll another grant's remote queue.
-                    Event().wait(0.5)
+                    time.sleep(0.5)
             finally:
                 for _, stop, _ in workers.values():
                     stop.set()

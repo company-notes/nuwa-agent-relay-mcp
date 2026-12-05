@@ -6,7 +6,7 @@ import ssl
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from queue import Queue
 from threading import Thread
@@ -176,23 +176,25 @@ class WorkerNotificationFlow:
         if pending is not None:
             pending.result(timeout=60)
 
-    def _discover(self, identity):
-        # A real Studio poll publishes the Gateway catalog. Wait for the cloud
-        # to observe it before the first tool call, without dispatching work.
-        pending = self.executor.submit(self.service.exchange, self.service.route())
+    def _awaitOnline(self, pending):
         deadline = time.monotonic() + 10
 
         while time.monotonic() < deadline:
             status = self._tool("worker_provider_status", {})
             if status["online"]:
-                break
+                return status
             if pending.done():
                 pending.result()
                 pytest.fail("Studio poll finished without publishing its catalog.")
 
             time.sleep(0.05)
-        else:
-            pytest.fail("The paired Studio did not publish its catalog.")
+
+        pytest.fail("The paired Studio did not publish its catalog.")
+
+    def _discover(self, identity):
+        # Publish the Gateway catalog before the first tool call.
+        pending = self.executor.submit(self.service.exchange, self.service.route())
+        self._awaitOnline(pending)
 
         tools = self._rpc("tools/list", {})["tools"]
         names = {tool["name"] for tool in tools}
@@ -225,7 +227,7 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
 
         tab.locator('[name="consent"]').check()
 
-    def _authorizeAssistant(self, identity, key=None, code=None, retry=False):
+    def _authorizeAssistant(self, identity, key=None, code=None, retry=False, sharing=None):
         startup = PairingStartup(self.service)
         page = WorkerPairPage(self.service, PairingCredentials("oauth-b"), startup)
 
@@ -251,6 +253,8 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
                     assert self.gateway.exchange({})["callbacks"] == []
 
                 self._fillAuthorization(tab, identity, key)
+                if sharing is not None:
+                    tab.locator("#work-sharing").select_option(sharing)
 
                 with tab.expect_navigation() as navigation:
                     tab.get_by_role("button", name="Authorize and connect").click()
@@ -353,75 +357,124 @@ def test_owner_authorizes_worker_and_notifications_once_before_dispatch(tmp_path
 
 
 class SeparateWorkerConnections(CombinedWorkerAuthorizationFlow):
-    """One Windows Worker must retain two explicitly authorized OAuth connections."""
+    """One Worker retains separate OAuth grants and only owner-approved continuation sharing."""
 
     GROK = {"type": "bot", "platform": "grokbot", "botId": "grok-test-bot"}
+    GROK_SECOND = {**GROK, "botId": "grok-second-bot"}
 
-    def _authorizeConnection(self, identity, code, key):
-        startup = PairingStartup(self.service)
-        page = WorkerPairPage(self.service, PairingCredentials("oauth-b"), startup)
+    @contextmanager
+    def _serving(self):
+        marker = self.service.config.workerStopPath()
+        marker.unlink(missing_ok=True)
+        pending = self.executor.submit(self.service.serve)
 
-        with PairingBrowser(page) as browser:
-            assert browser.client.get(browser.url).status_code == 200
-            result = browser.submit({
-                "code": code, "consent": "yes", "assistantIdentity": json.dumps(identity),
-                "url": self.gateway.info["webhookURL"], "header": "Authorization", "secret": key,
-            })
+        try:
+            yield pending
+        finally:
+            marker.touch()
+            pending.result(timeout=50)
 
-            assert "Studio connection authorized" in result.text, (
-                "A different OAuth connection must be paired without revoking the existing Worker."
-            )
-
-        assert startup.started == 1
-
-    def _statusOn(self, token, route, identity):
+    def _select(self, token):
         self.client.headers["Authorization"] = "Bearer " + token
-        pending = self.executor.submit(self.service.exchange, route)
-        deadline = time.monotonic() + 10
 
-        while time.monotonic() < deadline:
-            status = self._tool("worker_provider_status", {})
-            if status["online"]:
-                break
-            if pending.done():
-                pending.result()
-                pytest.fail("Studio exited before publishing this connection.")
-            time.sleep(0.05)
-        else:
-            pytest.fail("The authorized connection did not become online.")
+    def _statusOn(self, token, route, identity, pending):
+        self._select(token)
+        status = self._awaitOnline(pending)
 
         assert status["paired"] is True
+        assert status["connectionID"] == route
         assert "worker_notification_status" in status["tools"]
-        result = self._tool("worker_notification_status", {"assistantIdentity": identity})
-        pending.result(timeout=60)
 
-        return result
+        return self._tool("worker_notification_status", {"assistantIdentity": identity})
+
+    def _continueOn(self, token, identity, jobID, requestID):
+        self._select(token)
+        result = self._tool("work_continue", {
+            "jobId": jobID, "message": "Extend the existing tracker", "requestId": requestID,
+            "assistantIdentity": identity,
+        })
+
+        assert result["job"]["jobId"] == jobID
+        assert result["notificationBound"] is True
+        self.gateway.exchange({"jobId": jobID})
 
     def run(self):
         firstCode = self._tool("worker_provider_pair", {})["pairingCode"]
-        self._authorizeConnection(self.FIRST, firstCode, self.RECEIVER_KEY)
-
-        self.client.headers["Authorization"] = "Bearer oauth-c"
-        assert self._tool("worker_provider_status", {})["paired"] is False
-        secondCode = self._tool("worker_provider_pair", {})["pairingCode"]
-        self._authorizeConnection(self.GROK, secondCode, "grok-test-key")
-
         firstRoute = firstCode.split(".")[0]
-        secondRoute = secondCode.split(".")[0]
-        assert firstRoute != secondRoute
+        self._authorizeAssistant(self.FIRST, self.RECEIVER_KEY, firstCode)
+
+        # The upgrade must preserve the previous release's single-route file.
+        self.service.config.writePrivate(self.service.config.workerBridgePath(), {"route": firstRoute})
+
+        with self._serving() as pending:
+            assert self._statusOn("oauth-a", firstRoute, self.FIRST, pending)["registered"] is True
+
+            self._select("oauth-c")
+            assert self._tool("worker_provider_status", {})["paired"] is False
+            secondCode = self._tool("worker_provider_pair", {})["pairingCode"]
+            secondRoute = secondCode.split(".")[0]
+            assert firstRoute != secondRoute
+
+            self._authorizeAssistant(self.GROK, "grok-test-key", secondCode)
+            assert self._statusOn("oauth-c", secondRoute, self.GROK, pending)["registered"] is True
+            assert self._statusOn("oauth-a", firstRoute, self.GROK, pending)["registered"] is False
+            assert self._statusOn("oauth-c", secondRoute, self.FIRST, pending)["registered"] is False
+            assert set(self.service.pairedRoutes()) == {firstRoute, secondRoute}
+
+            callbacks = self.gateway.exchange({})["callbacks"]
+            assert [(item["event"]["event"], item["authorization"]) for item in callbacks] == [
+                ("work.webhook_test", "Bearer " + self.RECEIVER_KEY),
+                ("work.webhook_test", "Bearer grok-test-key"),
+            ]
+
+            self._select("oauth-a")
+            started = self._tool("work_start", {
+                "task": "Build a walking tracker", "requestId": "separate-start",
+                "assistantIdentity": self.FIRST,
+            })
+            assert started["notificationBound"] is True
+            jobID = started["job"]["jobId"]
+            self.gateway.exchange({"jobId": jobID})
+
+            self._select("oauth-c")
+            self._rpc("tools/call", {"name": "work_continue", "arguments": {
+                "jobId": jobID, "message": "Add quick entry", "requestId": "unapproved-cross",
+                "assistantIdentity": self.GROK,
+            }}, expectError=True)
+            assert len(self.gateway.exchange({})["dispatches"]) == 1
+
+            # The owner explicitly approves sharing, without another device pairing.
+            self._authorizeAssistant(self.GROK, "grok-test-key", sharing="share")
+            self._continueOn("oauth-c", self.GROK, jobID, "approved-cross")
+            self._continueOn("oauth-a", self.FIRST, jobID, "return-to-rakazo")
+
+            self._select("oauth-c")
+            self._authorizeAssistant(self.GROK_SECOND, "grok-second-key")
+            assert self._statusOn("oauth-c", secondRoute, self.GROK_SECOND, pending)["registered"] is True
+            self._continueOn("oauth-c", self.GROK_SECOND, jobID, "second-grok")
+
+            snapshot = self.gateway.exchange({})
+            completed = [item for item in snapshot["callbacks"] if item["event"]["event"] == "work.turn_finished"]
+
+            assert [(item["event"]["jobId"], item["authorization"]) for item in completed] == [
+                (jobID, "Bearer " + self.RECEIVER_KEY),
+                (jobID, "Bearer grok-test-key"),
+                (jobID, "Bearer " + self.RECEIVER_KEY),
+                (jobID, "Bearer grok-second-key"),
+            ]
+            assert [item["name"] for item in snapshot["dispatches"]] == [
+                "work_start", "work_continue", "work_continue", "work_continue",
+            ]
 
         self.service = WorkerBridgeService(self.service.config, self.service.bridge, self.service.provider)
 
-        assert self._statusOn("oauth-a", firstRoute, self.FIRST)["registered"] is True
-        assert self._statusOn("oauth-c", secondRoute, self.GROK)["registered"] is True
-        assert self._statusOn("oauth-a", firstRoute, self.GROK)["registered"] is False
-        assert self._statusOn("oauth-c", secondRoute, self.FIRST)["registered"] is False
+        with self._serving() as pending:
+            assert self._statusOn("oauth-a", firstRoute, self.FIRST, pending)["registered"] is True
+            assert self._statusOn("oauth-c", secondRoute, self.GROK, pending)["registered"] is True
 
-        callbacks = self.gateway.exchange({})["callbacks"]
-        assert [(item["event"]["event"], item["authorization"]) for item in callbacks] == [
-            ("work.webhook_test", "Bearer " + self.RECEIVER_KEY),
-            ("work.webhook_test", "Bearer grok-test-key"),
-        ]
+            assert self._tool("worker_provider_revoke", {})["revoked"] is True
+            assert self._tool("worker_provider_status", {})["paired"] is False
+            assert self._statusOn("oauth-a", firstRoute, self.FIRST, pending)["registered"] is True
 
 
 @pytest.mark.skipif(not os.environ.get("NUWA_TEST_GATEWAY_ROOT"), reason="Requires pinned Gateway fixture and Node dependencies")

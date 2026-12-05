@@ -350,3 +350,83 @@ def test_owner_authorizes_worker_and_notifications_once_before_dispatch(tmp_path
 
     with CombinedWorkerAuthorizationFlow(tmp_path, os.environ["NUWA_TEST_GATEWAY_ROOT"]) as scenario:
         scenario.run()
+
+
+class SeparateWorkerConnections(CombinedWorkerAuthorizationFlow):
+    """One Windows Worker must retain two explicitly authorized OAuth connections."""
+
+    GROK = {"type": "bot", "platform": "grokbot", "botId": "grok-test-bot"}
+
+    def _authorizeConnection(self, identity, code, key):
+        startup = PairingStartup(self.service)
+        page = WorkerPairPage(self.service, PairingCredentials("oauth-b"), startup)
+
+        with PairingBrowser(page) as browser:
+            assert browser.client.get(browser.url).status_code == 200
+            result = browser.submit({
+                "code": code, "consent": "yes", "assistantIdentity": json.dumps(identity),
+                "url": self.gateway.info["webhookURL"], "header": "Authorization", "secret": key,
+            })
+
+            assert "Studio connection authorized" in result.text, (
+                "A different OAuth connection must be paired without revoking the existing Worker."
+            )
+
+        assert startup.started == 1
+
+    def _statusOn(self, token, route, identity):
+        self.client.headers["Authorization"] = "Bearer " + token
+        pending = self.executor.submit(self.service.exchange, route)
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline:
+            status = self._tool("worker_provider_status", {})
+            if status["online"]:
+                break
+            if pending.done():
+                pending.result()
+                pytest.fail("Studio exited before publishing this connection.")
+            time.sleep(0.05)
+        else:
+            pytest.fail("The authorized connection did not become online.")
+
+        assert status["paired"] is True
+        assert "worker_notification_status" in status["tools"]
+        result = self._tool("worker_notification_status", {"assistantIdentity": identity})
+        pending.result(timeout=60)
+
+        return result
+
+    def run(self):
+        firstCode = self._tool("worker_provider_pair", {})["pairingCode"]
+        self._authorizeConnection(self.FIRST, firstCode, self.RECEIVER_KEY)
+
+        self.client.headers["Authorization"] = "Bearer oauth-c"
+        assert self._tool("worker_provider_status", {})["paired"] is False
+        secondCode = self._tool("worker_provider_pair", {})["pairingCode"]
+        self._authorizeConnection(self.GROK, secondCode, "grok-test-key")
+
+        firstRoute = firstCode.split(".")[0]
+        secondRoute = secondCode.split(".")[0]
+        assert firstRoute != secondRoute
+
+        self.service = WorkerBridgeService(self.service.config, self.service.bridge, self.service.provider)
+
+        assert self._statusOn("oauth-a", firstRoute, self.FIRST)["registered"] is True
+        assert self._statusOn("oauth-c", secondRoute, self.GROK)["registered"] is True
+        assert self._statusOn("oauth-a", firstRoute, self.GROK)["registered"] is False
+        assert self._statusOn("oauth-c", secondRoute, self.FIRST)["registered"] is False
+
+        callbacks = self.gateway.exchange({})["callbacks"]
+        assert [(item["event"]["event"], item["authorization"]) for item in callbacks] == [
+            ("work.webhook_test", "Bearer " + self.RECEIVER_KEY),
+            ("work.webhook_test", "Bearer grok-test-key"),
+        ]
+
+
+@pytest.mark.skipif(not os.environ.get("NUWA_TEST_GATEWAY_ROOT"), reason="Requires pinned Gateway fixture and Node dependencies")
+def test_owner_adds_second_oauth_connection_without_displacing_first(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "studio"))
+
+    with SeparateWorkerConnections(tmp_path, os.environ["NUWA_TEST_GATEWAY_ROOT"]) as scenario:
+        scenario.run()

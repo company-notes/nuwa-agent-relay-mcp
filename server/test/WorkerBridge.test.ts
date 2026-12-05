@@ -60,6 +60,7 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
 
     assert.equal(own.connectionID, route);
     assert.equal(own.paired, true);
+
     assert.match(other.connectionID, /^[a-f0-9]{64}$/);
     assert.notEqual(other.connectionID, own.connectionID);
     assert.equal(other.paired, false);

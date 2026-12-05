@@ -3,11 +3,12 @@ import { AddressAPIClient, APIError } from './APIClients';
 import type { WorkerBridgeNamespace } from './Env';
 import { WorkerBridgeProtocol as Protocol, type WorkerPrincipal, type WorkerTool } from './WorkerBridgeProtocol';
 
-type WorkerCatalog = { paired: boolean; online: boolean; tools: WorkerTool[] };
+type WorkerCatalog = { paired: boolean; online: boolean; connectionID: string; tools: WorkerTool[] };
 
 /** Authenticated routing between Remote MCP and an explicitly paired Studio. */
 export class WorkerBridge {
   private principal?: Promise<WorkerPrincipal>;
+  private connection?: Promise<string>;
 
   constructor(private readonly channels: WorkerBridgeNamespace, private readonly address: AddressAPIClient) {}
 
@@ -26,6 +27,12 @@ export class WorkerBridge {
     return Protocol.digest(JSON.stringify(['worker-bridge', principal.organizationID, principal.grant]));
   }
 
+  private connectionID(): Promise<string> {
+    this.connection ??= this.identity().then(WorkerBridge.route);
+
+    return this.connection;
+  }
+
   private async exchange(route: string, operation: string, body: Record<string, unknown>): Promise<Response> {
     const principal = await this.identity();
     const channel = this.channels.get(this.channels.idFromName(route));
@@ -42,7 +49,7 @@ export class WorkerBridge {
   }
 
   private async remote(operation: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    const response = await this.exchange(await WorkerBridge.route(await this.identity()), operation, body);
+    const response = await this.exchange(await this.connectionID(), operation, body);
     const value = await response.json() as Record<string, unknown>;
 
     if (!response.ok) {
@@ -53,7 +60,7 @@ export class WorkerBridge {
   }
 
   async prepare(): Promise<{ pairingCode: string; expiresInSeconds: number }> {
-    const route = await WorkerBridge.route(await this.identity());
+    const route = await this.connectionID();
     const value = await this.remote('prepare');
 
     return { pairingCode: route + '.' + String(value.secret), expiresInSeconds: 300 };
@@ -62,7 +69,8 @@ export class WorkerBridge {
   async catalog(): Promise<WorkerCatalog> {
     const data = await this.remote('catalog');
 
-    return { paired: data.paired === true, online: data.online === true, tools: Protocol.catalog(data.tools) };
+    return { paired: data.paired === true, online: data.online === true,
+      connectionID: await this.connectionID(), tools: Protocol.catalog(data.tools) };
   }
 
   async revoke(): Promise<unknown> {

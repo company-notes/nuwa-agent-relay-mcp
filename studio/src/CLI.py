@@ -111,7 +111,9 @@ class StudioCLI:
         worker = commands.add_parser("worker", help="Manage the optional local Worker Provider.")
         workerCommands = worker.add_subparsers(dest="workerCommand", required=True)
         for name in ("pair", "revoke", "service-install", "service-remove"):
-            workerCommands.add_parser(name)
+            command = workerCommands.add_parser(name)
+            if name == "revoke":
+                command.add_argument("--connection", help="Exact Worker connection ID when several are authorized.")
 
         native = commands.add_parser("native-inbox", help="Manage durable Windows T3 receiving.")
         nativeCommands = native.add_subparsers(dest="nativeInboxCommand", required=True)
@@ -198,8 +200,9 @@ class StudioCLI:
             else:
                 service = WorkerBridgeService(config, WorkerBridgeClient(credentials), WorkerProvider())
                 with service.authorizationLock():
-                    service.revoke()
-                    manager.stop()
+                    service.revoke(args.connection)
+                    if not service.pairedRoutes():
+                        manager.stop()
 
                 print("Worker Provider revoked.")
 

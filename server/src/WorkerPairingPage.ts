@@ -10,9 +10,9 @@ export class WorkerPairingPage {
 <h1>Connect your assistant to this computer</h1>
 <p>Open the installed Nuwa Studio on the Windows computer that will perform the work.</p>
 <p><a href="nuwa-studio-worker:pair">Open Nuwa Studio</a></p>
-<p>Allow your browser to open Nuwa Studio if prompted. Then enter the one-time pairing code (only if the Worker is not paired), your assistant's identity JSON, and its webhook URL and key together. For an Agent Address client without a webhook leave both webhook fields empty.</p>
+<p>Allow your browser to open Nuwa Studio if prompted. Then enter the one-time pairing code for a new OAuth connection, or its exact connection ID from the assistant if already paired, your assistant's identity JSON, and its webhook URL and key together. For an Agent Address client without a webhook leave both webhook fields empty.</p>
 <p>If Studio does not open, use Windows Start &gt; Nuwa Studio &gt; Connect Worker, or install the current Studio setup. This page never requests a pairing code or credentials.</p>
-<p>Multiple trusted assistants may use the same connection; register each assistant's own identity and receiver. Confirm they belong together. Return to the assistant after authorization to verify its registration.</p>
+<p>Multiple separately authorized OAuth connections can use this computer. By default they cannot continue each other's Jobs. The local owner may explicitly approve shared Job continuation. Multiple trusted assistants may use the same connection; register each assistant's own identity and receiver. Confirm they belong together. Return to the assistant after authorization to verify its registration.</p>
 </main></body></html>`;
 
   static authorizationURL(requestURL: string): string {

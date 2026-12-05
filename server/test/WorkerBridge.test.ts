@@ -52,6 +52,19 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
     assert.equal((await this.studio('pair', { secret: 'wrong' })).status, 403);
     assert.equal((await this.studio('pair', { secret })).status, 200);
     assert.equal((await this.studio('pair', { secret }, 'oauth-c')).status, 403);
+
+    const ownStatus = await this.base.tool('worker_provider_status', {});
+    const own = JSON.parse(ownStatus.result.content[0].text);
+    const otherStatus = await this.base.tool('worker_provider_status', {}, 'oauth-c');
+    const other = JSON.parse(otherStatus.result.content[0].text);
+
+    assert.equal(own.connectionID, route);
+    assert.equal(own.paired, true);
+
+    assert.match(other.connectionID, /^[a-f0-9]{64}$/);
+    assert.notEqual(other.connectionID, own.connectionID);
+    assert.equal(other.paired, false);
+    assert.ok(!ownStatus.result.content[0].text.includes(secret), 'A connection ID is not the pairing secret.');
   }
 
   private async waitForOnline() {

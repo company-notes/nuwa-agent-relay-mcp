@@ -12,6 +12,7 @@ import httpx
 from filelock import Timeout
 
 from .LocalMCPClient import LocalMCPError
+from .WorkerBridgeService import WorkerSharingMode
 
 
 logger = logging.getLogger(__name__)
@@ -25,10 +26,20 @@ This assistant can use the approved Gateway tools and view the Jobs visible to t
 <p>Each assistant uses its own Bot ID or Agent Address. A shared OAuth connection may serve multiple assistants.
 Confirm the identity and receiver belong to the same assistant before authorizing.</p>
 <form method="post" autocomplete="off">"""
-    EXISTING = """<p>This Worker is already paired. Register another assistant on the existing connection without entering a new Worker code.</p>"""
-    CODE = """<p>Enter the one-time pairing code from your assistant yourself. Nuwa may open its normal sign-in page.</p>
-<label for="pairing-code">One-time pairing code</label>
+    CODE = """<p>For a new connection, enter the one-time pairing code. For an already paired connection, enter the connection ID returned by your assistant. Never reuse another assistant's connection ID. Nuwa may open its normal sign-in page.</p>
+<label for="pairing-code">Worker connection ID or one-time pairing code</label>
 <input id="pairing-code" name="code" type="password" required maxlength="129" autocomplete="off" spellcheck="false">"""
+    WORK_SHARING = """<h2>Optional cross-connection Job continuation</h2>
+<p>Separate OAuth connections keep their own notifications. By default they cannot continue each other's Jobs.
+Only select sharing if you trust all currently authorized Worker connections. It allows them to continue
+each other's existing and future Jobs on this computer, without changing the original Work or its past notifications.
+It does not grant access to another computer or provide per-Job read isolation.</p>
+<label for="work-sharing">Job continuation permission for this connection</label>
+<select id="work-sharing" name="workSharing">
+<option value="keep">Keep existing permission (a new connection is isolated)</option>
+<option value="share">Share Job continuation with all currently authorized connections</option>
+<option value="isolate">Remove cross-connection continuation permission</option>
+</select>"""
     WEBHOOK = """<h2>Assistant identity and completion notifications</h2>
 <label for="assistant-identity">Assistant identity (copy from your assistant)</label>
 <textarea id="assistant-identity" name="assistantIdentity" required maxlength="2048" rows="3" spellcheck="false"></textarea>
@@ -58,13 +69,22 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
         self.manager = manager
         self.path = "/" + secrets.token_urlsafe(32)
         self.finished = False
-        self.formRoute = None
+        self.formRoutes = {}
+        self.authorizedRoute = None
+        self.newConnection = False
 
     def _form(self) -> str:
-        self.formRoute = self.service.pairedRoute()
-        paired = self.formRoute is not None
+        self.formRoutes = self.service.pairedRoutes()
 
-        return self.INTRO + (self.EXISTING if paired else self.CODE) + self.WEBHOOK + self.CANCEL
+        if self.authorizedRoute not in self.formRoutes:
+            self.authorizedRoute = None
+            self.newConnection = False
+
+        connection = (f"<p>Worker connection {self.authorizedRoute} selected. Retry its notification fields.</p>"
+                      if self.authorizedRoute else self.CODE)
+        sharing = self.WORK_SHARING if self.formRoutes else ""
+
+        return self.INTRO + connection + sharing + self.WEBHOOK + self.CANCEL
 
     def _complete(self, fields: dict) -> str:
         if fields == {"cancel": ["yes"]}:
@@ -81,16 +101,15 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
             return '<p class="notice">Another authorization is being submitted. Retry after it finishes.</p>' + self._form()
 
     def _authorize(self, fields: dict) -> str:
-        route = self.service.pairedRoute()
-
-        if route != self.formRoute:
+        if self.service.pairedRoutes() != self.formRoutes:
             return '<p class="notice">Worker pairing changed since this form opened. Review and submit the updated form.</p>' + self._form()
 
-        paired = route is not None
         expected = {"assistantIdentity", "url", "header", "secret", "consent"}
 
-        if not paired:
+        if self.authorizedRoute is None:
             expected.add("code")
+        if "workSharing" in fields:
+            expected.add("workSharing")
 
         if (set(fields) != expected or fields["consent"] != ["yes"] or
                 any(len(values) != 1 for values in fields.values())):
@@ -108,17 +127,28 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
         if webhook is None and identity.get("type") != "agentAddress":
             return '<p class="notice">Bot identities require a webhook URL and key.</p>' + self._form()
 
-        if not paired:
+        sharing = WorkerSharingMode(fields.get("workSharing", [WorkerSharingMode.KEEP.value])[0])
+
+        if self.authorizedRoute is None:
             code = fields["code"][0].strip()
-            self.service.bridge.routeFromCode(code)
 
-            if not self.service.provider.catalog():
-                raise LocalMCPError("Worker tool catalog is empty.")
+            if self.service.connections.validRoute(code):
+                self.service.connections.require(code)
+                self.authorizedRoute = code
+            else:
+                self.service.bridge.routeFromCode(code)
 
-            self.credentials.ensureAccessToken()
-            self.service.pair(code)
+                if not self.service.provider.catalog():
+                    raise LocalMCPError("Worker tool catalog is empty.")
 
-        self.service.authorizeAssistant(identity, webhook)
+                self.credentials.ensureAccessToken()
+                self.authorizedRoute = self.service.pair(code)
+                self.newConnection = True
+
+        if self.newConnection and sharing == WorkerSharingMode.KEEP:
+            sharing = WorkerSharingMode.ISOLATE
+
+        self.service.authorizeAssistant(identity, webhook, self.authorizedRoute, sharing)
         self.manager.start()
         self.finished = True
 
@@ -176,11 +206,11 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
                 raw = self.rfile.read(int(length))
 
                 try:
-                    fields = parse_qs(raw.decode("utf-8"), strict_parsing=True, keep_blank_values=True, max_num_fields=6)
+                    fields = parse_qs(raw.decode("utf-8"), strict_parsing=True, keep_blank_values=True, max_num_fields=7)
                     body = page._complete(fields)
                 except (httpx.HTTPError, RuntimeError, ValueError, OSError) as error:
                     logger.warning("Worker authorization failed (errorType=%s)", type(error).__name__)
-                    body = '<p class="notice">Authorization could not be completed. Check the webhook URL and key, Gateway version, sign-in and code expiry. If Worker access was authorized, retry the notification fields without another code.</p>' + page._form()
+                    body = '<p class="notice">Authorization could not be completed. Check the connection ID or pairing code, webhook URL and key, Gateway version, and sign-in. If this connection was authorized, retry its notification fields without another code.</p>' + page._form()
 
                 self._respond(body)
 

@@ -1,8 +1,9 @@
 """Run the approved local MCP Provider independently of native work threads."""
 
-import json
 import logging
 import time
+from enum import Enum
+from threading import Event, Thread
 from uuid import UUID
 
 import httpx
@@ -10,9 +11,16 @@ from filelock import FileLock
 
 from .LocalMCPClient import LocalMCPError
 from .WorkerBridgeClient import WorkerBridgeRejected
+from .WorkerConnectionRegistry import WorkerConnectionRegistry
 
 
 logger = logging.getLogger(__name__)
+
+
+class WorkerSharingMode(str, Enum):
+    KEEP = "keep"
+    SHARE = "share"
+    ISOLATE = "isolate"
 
 
 class WorkerBridgeService:
@@ -20,6 +28,7 @@ class WorkerBridgeService:
         self.config = config
         self.bridge = bridge
         self.provider = provider
+        self.connections = WorkerConnectionRegistry(config)
 
     def authorizationLock(self) -> FileLock:
         directory = self.config.configDir()
@@ -27,45 +36,52 @@ class WorkerBridgeService:
 
         return FileLock(str(directory / "worker-pair.lock"), timeout=0)
 
-    def pair(self, code: str) -> None:
-        path = self.config.workerBridgePath()
-
-        if path.exists():
-            raise RuntimeError("Revoke the existing local Worker pairing first.")
-
+    def pair(self, code: str) -> str:
+        expected, _ = self.bridge.routeFromCode(code)
         route = self.bridge.pair(code)
-        self.config.writePrivate(path, {"route": route})
 
-    def pairedRoute(self) -> str | None:
-        path = self.config.workerBridgePath()
+        if route != expected:
+            raise RuntimeError("Studio pairing returned an unexpected connection.")
 
-        if not path.is_file():
-            return None
-
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))["route"]
-        except FileNotFoundError:
-            # An explicit revocation may remove the snapshot between check and read.
-            logger.debug("Worker pairing removed during snapshot.")
-            return None
-
-    def route(self) -> str:
-        route = self.pairedRoute()
-
-        if route is None:
-            raise RuntimeError("Pair Studio with the authorized assistant first.")
-
+        self.connections.add(route)
         return route
 
-    def authorizeAssistant(self, identity: dict, webhook: dict | None) -> None:
-        status = self.provider.assistantNotification(self.route(), identity, {"webhook": webhook})
+    def pairedRoutes(self) -> dict[str, str]:
+        return self.connections.snapshot()
+
+    def route(self) -> str:
+        routes = self.pairedRoutes()
+
+        if len(routes) != 1:
+            raise RuntimeError("Select one explicit Worker connection.")
+
+        return next(iter(routes))
+
+    def authorizeAssistant(self, identity: dict, webhook: dict | None, route: str,
+                           sharing: WorkerSharingMode = WorkerSharingMode.KEEP) -> None:
+        self.connections.require(route)
+        settings = {"webhook": webhook}
+
+        if sharing == WorkerSharingMode.SHARE:
+            peers = [peer for peer in self.pairedRoutes() if peer != route]
+
+            if not peers:
+                raise LocalMCPError("No other authorized Worker connection is available to share.")
+
+            settings["sharedConnections"] = peers
+        elif sharing == WorkerSharingMode.ISOLATE:
+            settings["sharedConnections"] = []
+
+        status = self.provider.assistantNotification(route, identity, settings)
 
         if not status["registered"] or status["enabled"] != (webhook is not None):
             raise LocalMCPError("Gateway did not confirm the assistant registration.")
 
-    def revoke(self) -> None:
-        self.bridge.revoke(self.route())
-        self.config.workerBridgePath().unlink()
+    def revoke(self, route: str | None = None) -> None:
+        selected = self.route() if route is None else route
+        self.connections.require(selected)
+        self.bridge.revoke(selected)
+        self.connections.remove(selected)
 
     def _catalog(self) -> list[dict]:
         try:
@@ -75,9 +91,9 @@ class WorkerBridgeService:
 
             return []
 
-    def _execute(self, request: dict, route: str) -> dict:
+    def _execute(self, request: dict, route: str, revision: str) -> dict:
         try:
-            if self.route() != route:
+            if self.pairedRoutes().get(route) != revision:
                 raise LocalMCPError("The active Worker authorization changed.")
 
             return self.provider.call(request["name"], request["arguments"], route)
@@ -95,7 +111,11 @@ class WorkerBridgeService:
                         "are not configured, finish authorization on the local Studio page first.",
             }]}
 
-    def exchange(self, route: str) -> None:
+    def exchange(self, route: str, revision: str | None = None) -> None:
+        current = self.connections.require(route)
+        if revision is not None and revision != current:
+            raise LocalMCPError("The active Worker authorization changed.")
+
         request = self.bridge.poll(route, self._catalog())
 
         if request is None:
@@ -106,30 +126,67 @@ class WorkerBridgeService:
                 not isinstance(request.get("name"), str) or not isinstance(request.get("arguments"), dict)):
             raise ValueError("Invalid remote Worker request.")
 
-        result = self._execute(request, route)
+        result = self._execute(request, route, current)
 
         self.bridge.result(route, request["requestID"], result)
 
+    def _serveConnection(self, route: str, revision: str, stop: Event) -> None:
+        while not stop.is_set() and not self.config.workerStopPath().exists():
+            if self.pairedRoutes().get(route) != revision:
+                return
+
+            try:
+                self.exchange(route, revision)
+            except WorkerBridgeRejected as error:
+                logger.warning("Worker bridge rejected exchange (status=%s, connection=%s)", error.status, route[:8])
+
+                if error.status in (401, 403):
+                    logger.warning("Worker connection authorization expired or was revoked; reconnect from Studio.")
+                    return
+
+                stop.wait(2)
+            except (httpx.HTTPError, OSError, ValueError, RuntimeError) as error:
+                # Reconnect without repeating an uncertain tool invocation.
+                logger.warning("Worker bridge exchange interrupted (errorType=%s, connection=%s)",
+                               type(error).__name__, route[:8])
+                stop.wait(2)
+
     def serve(self) -> None:
-        if not self.config.workerBridgePath().is_file() or self.config.workerStopPath().exists():
+        if not self.pairedRoutes() or self.config.workerStopPath().exists():
             return
 
-        route = self.route()
         lock = self.config.workerBridgePath().with_suffix(".lock")
+        workers: dict[str, tuple[str, Event, Thread]] = {}
 
         with FileLock(str(lock), timeout=0):
-            while self.config.workerBridgePath().is_file() and not self.config.workerStopPath().exists():
-                try:
-                    self.exchange(route)
-                except WorkerBridgeRejected as error:
-                    logger.warning("Worker bridge rejected exchange (status=%s)", error.status)
+            try:
+                while not self.config.workerStopPath().exists():
+                    connections = self.pairedRoutes()
 
-                    if error.status in (401, 403):
-                        logger.warning("Worker authorization expired or was revoked; reconnect from Studio.")
+                    for route, (revision, stop, worker) in list(workers.items()):
+                        if connections.get(route) != revision:
+                            stop.set()
+                            worker.join()
+                            del workers[route]
+
+                    if not connections:
                         return
 
-                    time.sleep(2)
-                except (httpx.HTTPError, OSError, ValueError, RuntimeError) as error:
-                    # A new exchange never repeats the previous tool invocation.
-                    logger.warning("Worker bridge exchange interrupted (errorType=%s)", type(error).__name__)
-                    time.sleep(2)
+                    for route, revision in connections.items():
+                        if route in workers:
+                            continue
+
+                        stop = Event()
+                        worker = Thread(target=self._serveConnection, args=(route, revision, stop),
+                                        name="nuwa-worker-connection", daemon=True)
+                        workers[route] = (revision, stop, worker)
+                        worker.start()
+
+                    # Observe local owner authorizations, never poll another grant's remote queue.
+                    time.sleep(0.5)
+            finally:
+                for _, stop, _ in workers.values():
+                    stop.set()
+
+                for _, _, worker in workers.values():
+                    worker.join()

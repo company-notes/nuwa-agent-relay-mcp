@@ -25,9 +25,8 @@ This assistant can use the approved Gateway tools and view the Jobs visible to t
 <p>Each assistant uses its own Bot ID or Agent Address. A shared OAuth connection may serve multiple assistants.
 Confirm the identity and receiver belong to the same assistant before authorizing.</p>
 <form method="post" autocomplete="off">"""
-    EXISTING = """<p>This Worker is already paired. Register another assistant on the existing connection without entering a new Worker code.</p>"""
-    CODE = """<p>Enter the one-time pairing code from your assistant yourself. Nuwa may open its normal sign-in page.</p>
-<label for="pairing-code">One-time pairing code</label>
+    CODE = """<p>For a new connection, enter the one-time pairing code. For an already paired connection, enter the connection ID returned by your assistant. Never reuse another assistant's connection ID. Nuwa may open its normal sign-in page.</p>
+<label for="pairing-code">Worker connection ID or one-time pairing code</label>
 <input id="pairing-code" name="code" type="password" required maxlength="129" autocomplete="off" spellcheck="false">"""
     WEBHOOK = """<h2>Assistant identity and completion notifications</h2>
 <label for="assistant-identity">Assistant identity (copy from your assistant)</label>
@@ -58,13 +57,19 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
         self.manager = manager
         self.path = "/" + secrets.token_urlsafe(32)
         self.finished = False
-        self.formRoute = None
+        self.formRoutes = {}
+        self.authorizedRoute = None
 
     def _form(self) -> str:
-        self.formRoute = self.service.pairedRoute()
-        paired = self.formRoute is not None
+        self.formRoutes = self.service.pairedRoutes()
 
-        return self.INTRO + (self.EXISTING if paired else self.CODE) + self.WEBHOOK + self.CANCEL
+        if self.authorizedRoute not in self.formRoutes:
+            self.authorizedRoute = None
+
+        connection = (f"<p>Worker connection {self.authorizedRoute} selected. Retry its notification fields.</p>"
+                      if self.authorizedRoute else self.CODE)
+
+        return self.INTRO + connection + self.WEBHOOK + self.CANCEL
 
     def _complete(self, fields: dict) -> str:
         if fields == {"cancel": ["yes"]}:
@@ -81,15 +86,12 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
             return '<p class="notice">Another authorization is being submitted. Retry after it finishes.</p>' + self._form()
 
     def _authorize(self, fields: dict) -> str:
-        route = self.service.pairedRoute()
-
-        if route != self.formRoute:
+        if self.service.pairedRoutes() != self.formRoutes:
             return '<p class="notice">Worker pairing changed since this form opened. Review and submit the updated form.</p>' + self._form()
 
-        paired = route is not None
         expected = {"assistantIdentity", "url", "header", "secret", "consent"}
 
-        if not paired:
+        if self.authorizedRoute is None:
             expected.add("code")
 
         if (set(fields) != expected or fields["consent"] != ["yes"] or
@@ -108,17 +110,22 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
         if webhook is None and identity.get("type") != "agentAddress":
             return '<p class="notice">Bot identities require a webhook URL and key.</p>' + self._form()
 
-        if not paired:
+        if self.authorizedRoute is None:
             code = fields["code"][0].strip()
-            self.service.bridge.routeFromCode(code)
 
-            if not self.service.provider.catalog():
-                raise LocalMCPError("Worker tool catalog is empty.")
+            if self.service.connections.validRoute(code):
+                self.service.connections.require(code)
+                self.authorizedRoute = code
+            else:
+                self.service.bridge.routeFromCode(code)
 
-            self.credentials.ensureAccessToken()
-            self.service.pair(code)
+                if not self.service.provider.catalog():
+                    raise LocalMCPError("Worker tool catalog is empty.")
 
-        self.service.authorizeAssistant(identity, webhook)
+                self.credentials.ensureAccessToken()
+                self.authorizedRoute = self.service.pair(code)
+
+        self.service.authorizeAssistant(identity, webhook, self.authorizedRoute)
         self.manager.start()
         self.finished = True
 
@@ -180,7 +187,7 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
                     body = page._complete(fields)
                 except (httpx.HTTPError, RuntimeError, ValueError, OSError) as error:
                     logger.warning("Worker authorization failed (errorType=%s)", type(error).__name__)
-                    body = '<p class="notice">Authorization could not be completed. Check the webhook URL and key, Gateway version, sign-in and code expiry. If Worker access was authorized, retry the notification fields without another code.</p>' + page._form()
+                    body = '<p class="notice">Authorization could not be completed. Check the connection ID or pairing code, webhook URL and key, Gateway version, and sign-in. If this connection was authorized, retry its notification fields without another code.</p>' + page._form()
 
                 self._respond(body)
 

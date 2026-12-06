@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 class SessionRouterPublication {
-  static sourceCommit = 'e1e0948f402ea3c6d356e2cb60dbcfcd85d1ccc1';
+  static sourceCommit = '435878f1534c889c8e0549a9ff93addc315946d3';
   static sourcePath = '.agents/skills/session-router/SKILL.md';
   static destination = new URL('../server/src/SessionRouterSkillDocument.ts', import.meta.url);
 

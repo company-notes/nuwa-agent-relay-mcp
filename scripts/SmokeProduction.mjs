@@ -110,7 +110,8 @@ assert.equal(sessionRouter.status, 200, 'The official Session Router Skill must 
 assert.match(sessionRouter.headers.get('content-type') || '', /text\/markdown/);
 const sessionRouterText = await sessionRouter.text();
 assert.match(sessionRouterText, /name: session-router/);
-assert.match(sessionRouterText, /一般即時工作可由助理直接完成/);
+assert.match(sessionRouterText, /規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派/);
+assert.match(sessionRouterText, /不必等使用者明確指定 Worker/);
 assert.match(sessionRouterText, /是否委派由使用者意圖及適用的外部工作政策決定/);
 assert.match(sessionRouterText, /首次連接 Worker 與自動完成通知一併授權/);
 assert.match(sessionRouterText, /registered=true/);

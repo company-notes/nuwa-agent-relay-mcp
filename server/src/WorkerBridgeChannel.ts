@@ -148,6 +148,7 @@ export class WorkerBridgeChannel {
   private async call(body: Record<string, unknown>, principal: WorkerPrincipal, binding: PairState | undefined): Promise<Response> {
     const name = body.name;
     const args = body.arguments;
+
     if (typeof name !== 'string' || !Protocol.publicTool(name) || !Protocol.argumentsAllowed(name, args)) {
       return WorkerBridgeChannel.failure('This Worker tool is not currently authorized or available.', 403);
     }
@@ -196,6 +197,7 @@ export class WorkerBridgeChannel {
     if (request.method !== 'POST' || request.headers.has('origin')) {
       return WorkerBridgeChannel.failure('Attachment uploads require a private POST.', 403);
     }
+
     if (!token || !WorkerAttachmentUploads.tokenPattern.test(token)) {
       return WorkerBridgeChannel.failure('Invalid or expired attachment upload.', 401);
     }

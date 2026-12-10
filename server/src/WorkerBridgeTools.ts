@@ -89,6 +89,7 @@ export class WorkerBridgeTools extends MCPToolSet {
     }
 
     const canAttach = tools.some((tool) => tool.name === Protocol.attachmentPrepare);
+
     for (const tool of tools) {
       const description = canAttach && ['work_start', 'work_continue'].includes(tool.name)
         ? tool.description + ' For remote screenshots, call worker_attachment_prepare with your assistantIdentity, POST the original bytes to the returned HTTPS uploadUrl and use its confirmed attachmentId. FFL is not required.'

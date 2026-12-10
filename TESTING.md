@@ -17,7 +17,7 @@ Verify backend reply failures preserve their structured code, status and safe me
 
 ## Studio
 
-Use Python scenario tests for identity and work resume, cursor catch-up, persistent deduplication, native dispatch, Worker Provider authorization and uncertain results. CI runs Linux and Windows Studio and actual Windows Setup install, upgrade, stdio MCP and uninstall. Build and installation contract: [Studio](docs/Studio.md).
+Use Python scenario tests for identity and work resume, cursor catch-up, persistent deduplication, native dispatch, Worker Provider authorization and uncertain results. CI runs Linux and Windows Studio and actual Windows Setup install, upgrade, stdio MCP and uninstall. Build and installation contract: [Studio](docs/Studio.md). The Windows installer job provisions the verified Codex 0.174.0 native CLI and compares its legacy and modern MCP inventories with direct SDK discovery, first using the built EXE and then the installed EXE. Run `python -m pytest -q -s studio/tests/test_codex_stdio.py` on Windows with `NUWA_TEST_RELAY_EXE` and `NUWA_TEST_CODEX_CLI` pointing to the two executables. No model request or production credentials are used; the test creates isolated client settings. The installed entrypoint must expose the full catalog, preserve raw protocol bytes and stderr separation, and still pass active-client upgrade deferral. Reboot and actual T3/Codex host acceptance remain separate.
 
 ## Real acceptance
 

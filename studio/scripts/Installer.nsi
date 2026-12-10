@@ -45,6 +45,7 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
+  SetShellVarContext current
   ClearErrors
   SetOutPath "$INSTDIR"
   IfErrors installFailed
@@ -77,7 +78,7 @@ Section "Install"
   StrCmp $1 "${APP_VERSION}" versionOK installFailed
 
   versionOK:
-  DetailPrint "Stopping the owned Worker service after its current exchange..."
+  DetailPrint "Stopping the owned workbench service after its current exchange..."
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-remove'
   Pop $0
   StrCmp $0 "0" 0 installFailed
@@ -96,7 +97,7 @@ Section "Install"
   Pop $0
   StrCmp $0 "0" 0 installFailed
 
-  DetailPrint "Registering windowless Worker startup for the current user..."
+  DetailPrint "Registering windowless workbench startup for the current user..."
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-install'
   Pop $0
   StrCmp $0 "0" 0 installFailed
@@ -113,13 +114,16 @@ Section "Install"
 
   workerProtocolReady:
   ClearErrors
-  WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}" "" "URL:Nuwa Studio Worker"
+  WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}" "" "URL:Nuwa Studio Worker Workbench"
   WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}" "URL Protocol" ""
   WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}\shell\open\command" "" '$\"$INSTDIR\nuwa-studio-worker.exe$\" pair'
   IfErrors installFailed
 
+  DetailPrint "Installing the workbench shortcut in $SMPROGRAMS\Nuwa Studio"
   CreateDirectory "$SMPROGRAMS\Nuwa Studio"
-  CreateShortCut "$SMPROGRAMS\Nuwa Studio\Connect Worker.lnk" "$INSTDIR\nuwa-studio-worker.exe" "pair"
+  CreateShortCut "$SMPROGRAMS\Nuwa Studio\Connect Worker Workbench.lnk" "$INSTDIR\nuwa-studio-worker.exe" "pair"
+  IfErrors installFailed
+  Delete "$SMPROGRAMS\Nuwa Studio\Connect Worker.lnk"
   IfErrors installFailed
 
   ClearErrors
@@ -146,7 +150,8 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  DetailPrint "Stopping and removing the owned Worker task..."
+  SetShellVarContext current
+  DetailPrint "Stopping and removing the owned workbench task..."
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-remove'
   Pop $0
   StrCmp $0 "0" 0 uninstallFailed
@@ -167,6 +172,7 @@ Section "Uninstall"
   ClearErrors
   Delete "$INSTDIR\nuwa-studio-worker.exe"
   IfErrors uninstallFailed
+  Delete "$SMPROGRAMS\Nuwa Studio\Connect Worker Workbench.lnk"
   Delete "$SMPROGRAMS\Nuwa Studio\Connect Worker.lnk"
   RMDir "$SMPROGRAMS\Nuwa Studio"
   Delete "$INSTDIR\nuwa-relay-mcp.exe"

@@ -17,6 +17,8 @@ if os.name == "nt":
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from test_codex_stdio import CodexMCPScenario
+
 from src.Config import LocalConfig
 from src.WorkerServiceManager import WindowsNativeInboxService, WindowsWorkerService, WorkerTaskState
 
@@ -36,6 +38,21 @@ class TestWindowsSetup:
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cls.PROTOCOL_KEY + r"\shell\open\command") as key:
             assert winreg.QueryValueEx(key, "")[0] == f'"{worker}" pair'
+
+    @classmethod
+    def workbenchShortcuts(cls, profile):
+        # Resolve Programs via the native Shell API in the same isolated
+        # environment as Setup, rather than reading the runner's cached path.
+        script = (
+            "import ctypes; "
+            "path = ctypes.create_unicode_buffer(260); "
+            "result = ctypes.windll.shell32.SHGetFolderPathW(None, 2, None, 0, path); "
+            "assert result == 0, result; print(path.value)"
+        )
+        programs = Path(profile.run(sys.executable, "-c", script).strip())
+        folder = programs / "Nuwa Studio"
+
+        return folder / "Connect Worker Workbench.lnk", folder / "Connect Worker.lnk"
 
     @classmethod
     def registration(cls):
@@ -59,7 +76,10 @@ class TestWindowsSetup:
     async def verifyMCP(cls, executable, profile):
         async with cls.runningMCP(executable, profile) as session:
             tools = await session.list_tools()
-            assert {"sendToAgent", "relayReplyThread"} <= {tool.name for tool in tools.tools}
+            names = {tool.name for tool in tools.tools}
+            assert {"sendToAgent", "relayReplyThread"} <= names
+
+            return names
 
     @classmethod
     async def verifyBlockedUpgrade(cls, setup, destination, executable, profile, identity):
@@ -172,6 +192,9 @@ class TestWindowsSetup:
         assert manager.status() == WorkerTaskState.READY
         self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
+        shortcut, legacyShortcut = self.workbenchShortcuts(profile)
+        assert shortcut.is_file(), f"Installed workbench shortcut missing: {shortcut}"
+        assert not legacyShortcut.exists()
 
         # A GUI-subsystem binary starts without allocating a console, and an
         # unpaired install exits without calling the cloud or local Gateway.
@@ -196,7 +219,11 @@ class TestWindowsSetup:
         self.verifyClaudeRegistration(profile, claude, executable)
         profile.verifyAdditionalClients(executable)
         assert (profile.home / ".claude" / "skills" / "nuwa-agent-relay" / "SKILL.md").is_file()
-        asyncio.run(asyncio.wait_for(self.verifyMCP(executable, profile), timeout=90))
+        expected = asyncio.run(asyncio.wait_for(self.verifyMCP(executable, profile), timeout=90))
+
+        # The installed command must also work through a real Codex client.
+        codex = Path(os.environ["NUWA_TEST_CODEX_CLI"]).resolve()
+        asyncio.run(CodexMCPScenario.verifyCatalog(profile, codex, executable, expected))
 
         # The isolated invalid auth file prevents cloud access. A saved pairing
         # exercises the real scheduled startup and graceful installer upgrade.
@@ -211,11 +238,17 @@ class TestWindowsSetup:
             self.verifyBlockedUpgrade(setup, destination, executable, profile, identity), timeout=120,
         ))
 
+        # Exercise the old display-name shortcut left by a prior release.
+        shortcut.rename(legacyShortcut)
+
         # Retry the same installer after the running MCP has closed normally.
         profile.run(str(setup), "/S", f"/D={destination}", timeout=300)
         self.waitForWorker(manager, workerLog)
         self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
+        assert shortcut.is_file()
+        assert not legacyShortcut.exists()
+
         assert self.registration()["DisplayVersion"] == expectedVersion
         assert Path(profile.servers()["nuwa-agent-relay-studio"]["command"]) == executable
         assert (profile.skill / "SKILL.md").is_file()
@@ -226,6 +259,8 @@ class TestWindowsSetup:
         profile.run(str(uninstaller), "/S", timeout=300)
         self.waitForUninstall(executable, uninstaller)
         assert not worker.exists()
+        assert not shortcut.exists()
+        assert not legacyShortcut.exists()
         assert manager.status() == WorkerTaskState.ABSENT
         assert nativeManager.status() == WorkerTaskState.ABSENT
         with pytest.raises(FileNotFoundError):

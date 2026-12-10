@@ -41,6 +41,8 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
     const landing = await this.base.application.handle(new Request(authorizationURL));
     assert.equal(landing.status, 200);
     const html = await landing.text();
+    assert.match(html, /<title>Nuwa Studio — Connect Worker Workbench<\/title>/);
+    assert.match(html, /<h1>Connect your Worker Workbench<\/h1>/);
     assert.match(html, /href="nuwa-studio-worker:pair"/);
     assert.ok(!html.includes(pairingCode), 'The public entrypoint must never contain the pairing secret.');
     assert.doesNotMatch(html, /<script|http-equiv="refresh"|<form/i,
@@ -133,6 +135,12 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
       assert.ok(names.includes('sendToAgent'));
       assert.ok(names.includes('work_start'));
       assert.ok(!names.includes('arbitrary_shell'));
+
+      for (const item of list.result.tools.filter((tool: { name: string }) => /^(worker_|work_|fleet_)/.test(tool.name))) {
+        assert.match(item.description, /Worker Workbench/, item.name);
+      }
+
+      assert.match(list.result.tools.find((item: { name: string }) => item.name === 'work_start').description, /Local work_start/);
 
       const start = list.result.tools.find((tool: { name: string }) => tool.name === 'work_start');
       assert.deepEqual(start.inputSchema, this.tools.find((tool) => tool.name === 'work_start')!.inputSchema);
@@ -348,6 +356,8 @@ test('a new assistant on a paired offline Worker receives a complete owner hando
     assert.deepEqual(status.tools, []);
     assert.equal(status.authorizationURL, 'https://mcp.agent-relay.company-notes.com/worker-pairing');
     assert.match(status.authorizationInstructions, /Never use Computer Use/);
+    assert.match(status.authorizationInstructions, /連接個人工作台/);
+    assert.match(status.authorizationInstructions, /工作台完成通知/);
     assert.match(status.authorizationInstructions, /Rakazo.*schedule_list.*schedule_create/);
     assert.match(status.authorizationInstructions, /type, platform, botId/);
     assert.match(status.authorizationInstructions, /Webhook URL.*key.*chat/i);

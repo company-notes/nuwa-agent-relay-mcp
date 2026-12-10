@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: company-notes/ai-worker-gateway
-          ref: 8b067c994058989aa58cc9261fb3380ccb323b60
+          ref: c09a6f3110776278f94f2d49be14dbe75e3a1433
           path: .test-deps/ai-worker-gateway
           persist-credentials: false
       - uses: actions/setup-node@v5
@@ -133,8 +133,27 @@ jobs:
           & $claude --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "NUWA_TEST_CLAUDE_CLI=$claude" >> $env:GITHUB_ENV
+      - name: Provision pinned Codex 0.174.0 native CLI for Windows acceptance
+        shell: pwsh
+        run: |
+          $codex = Join-Path $env:RUNNER_TEMP "codex-0.174.0.exe"
+          $url = "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-x86_64-pc-windows-msvc.exe"
+          curl.exe --fail --location --retry 3 --retry-all-errors --max-time 180 $url --output $codex
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $codex -Algorithm SHA256).Hash -ne "943AD74573CE3D54E8D052600CE1A43E2AEEBA8B9622743915EC4505C94409C4") {
+            throw "Codex SHA256 mismatch"
+          }
+          & $codex --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NUWA_TEST_CODEX_CLI=$codex" >> $env:GITHUB_ENV
       - name: Build standalone Relay MCP and Windows Setup
         run: python studio/Build.py
+      - name: Verify direct EXE discovery through real Codex
+        shell: pwsh
+        run: |
+          $env:NUWA_TEST_RELAY_EXE = (Resolve-Path studio/dist/nuwa-relay-mcp.exe).Path
+          python -m pytest -q -s studio/tests/test_codex_stdio.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify real Setup install, upgrade, MCP stdio and uninstall
         shell: pwsh
         run: |
@@ -145,6 +164,11 @@ jobs:
         with:
           name: nuwa-relay-mcp-windows-test-build
           path: studio/dist/nuwa-relay-mcp-setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nuwa-relay-mcp-windows-standalone
+          path: studio/dist/nuwa-relay-mcp.exe
           if-no-files-found: error
 
   deploy:

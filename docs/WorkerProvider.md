@@ -1,5 +1,7 @@
 # Studio Worker Provider
 
+Worker Workbench is the user-facing name for the local work execution environment exposed through Worker Provider. The Connect Worker Workbench page and Windows Start menu entry authorize workbench access and completion notifications together. The existing protocol, tool names, connection identifiers and saved authorization remain compatible; existing verified notification Routines can keep their original names.
+
 The Worker Provider allows an authorized remote assistant to use tools on the user's local AI Worker Gateway. This document owns Studio's tool transport, authorization boundary and operational acceptance.
 
 ## Boundary

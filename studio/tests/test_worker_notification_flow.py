@@ -536,6 +536,7 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
         names = {tool["name"] for tool in tools}
         assert "worker_attachment_prepare" in names, "The remote assistant must have a reachable native upload path."
         assert "worker_attachment_upload" not in names, "The private byte forwarding operation is not a model tool."
+        assert "fflShareFile" not in names, "The scenario does not install FFL."
 
         started = self._exchange("work_start", {
             "task": "Build the chat UI", "requestId": "chat-image-start", "assistantIdentity": self.FIRST,
@@ -555,8 +556,11 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
         denied = self.client.post(url, content=image, headers={"Content-Type": "image/png", "Origin": "https://foreign.invalid"})
         assert denied.status_code == 403
 
+        self._reject("worker_attachment_upload", {"assistantIdentity": self.FIRST, "uploadTicket": "fake", "data": "AAAA"})
+        request = self.client.build_request("POST", url, content=image, headers={"Content-Type": "image/png"})
+        request.headers.pop("Authorization", None)
         pending = self.executor.submit(self.service.exchange, self.service.route())
-        uploaded = self.client.post(url, content=image, headers={"Content-Type": "image/png"})
+        uploaded = self.client.send(request)
         assert uploaded.status_code == 201, uploaded.text
         pending.result(timeout=60)
         assert self.client.post(url, content=image, headers={"Content-Type": "image/png"}).status_code == 401
@@ -577,6 +581,21 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
         assert attachment["jobId"] == jobID
         assert attachment["mimeType"] == "image/png"
         assert attachment["data"] == b64encode(image).decode("ascii")
+
+        # Incorrect MIME spends the capability without invoking a local tool.
+        invalid = self._exchange("worker_attachment_prepare", {
+            "name": "bad.png", "mimeType": "image/png", "sizeBytes": 8, "assistantIdentity": self.FIRST,
+        })
+        invalidURL = invalid["uploadUrl"]
+        assert self.client.post(invalidURL, content=b"notimage", headers={"Content-Type": "text/plain"}).status_code == 400
+        assert self.client.post(invalidURL, content=b"notimage", headers={"Content-Type": "image/png"}).status_code == 401
+
+        # Revoking the OAuth pairing invalidates outstanding cloud capabilities.
+        outstanding = self._exchange("worker_attachment_prepare", {
+            "name": "pending.png", "mimeType": "image/png", "sizeBytes": 8, "assistantIdentity": self.FIRST,
+        })
+        self._tool("worker_provider_revoke", {})
+        assert self.client.post(outstanding["uploadUrl"], content=b"notimage", headers={"Content-Type": "image/png"}).status_code == 401
 
 
 @pytest.mark.skipif(not os.environ.get("NUWA_TEST_GATEWAY_ROOT"), reason="Requires pinned Gateway fixture and Node dependencies")

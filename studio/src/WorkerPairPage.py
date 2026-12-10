@@ -19,19 +19,19 @@ logger = logging.getLogger(__name__)
 
 
 class WorkerPairPage:
-    TITLE = "Nuwa Studio — device authorization"
-    INTRO = """<h1>Connect your assistant to this computer</h1>
-<p>Authorize Worker access and automatic work completion notifications together.
-This assistant can use the approved Gateway tools and view the Jobs visible to this Windows Worker.</p>
+    TITLE = "Nuwa Studio — Connect Worker Workbench"
+    INTRO = """<h1>Connect your Worker Workbench</h1>
+<p>Authorize workbench access and automatic work completion notifications together.
+This assistant can use approved workbench tools and view the work visible on this Windows workbench.</p>
 <p>Each assistant uses its own Bot ID or Agent Address. A shared OAuth connection may serve multiple assistants.
 Confirm the identity and receiver belong to the same assistant before authorizing.</p>
 <form method="post" autocomplete="off">"""
     CODE = """<p>For a new connection, enter the one-time pairing code. For an already paired connection, enter the connection ID returned by your assistant. Never reuse another assistant's connection ID. Nuwa may open its normal sign-in page.</p>
-<label for="pairing-code">Worker connection ID or one-time pairing code</label>
+<label for="pairing-code">Workbench connection ID or one-time pairing code</label>
 <input id="pairing-code" name="code" type="password" required maxlength="129" autocomplete="off" spellcheck="false">"""
     WORK_SHARING = """<h2>Optional cross-connection Job continuation</h2>
 <p>Separate OAuth connections keep their own notifications. By default they cannot continue each other's Jobs.
-Only select sharing if you trust all currently authorized Worker connections. It allows them to continue
+Only select sharing if you trust all currently authorized workbench connections. It allows them to continue
 each other's existing and future Jobs on this computer, without changing the original Work or its past notifications.
 It does not grant access to another computer or provide per-Job read isolation.</p>
 <label for="work-sharing">Job continuation permission for this connection</label>
@@ -54,7 +54,7 @@ For an Agent Address client without a webhook, leave both webhook fields empty t
 <label for="webhook-secret">Webhook key (or complete matching header)</label>
 <input id="webhook-secret" name="secret" type="password" maxlength="4096" autocomplete="off" spellcheck="false">
 <label class="consent"><input type="checkbox" name="consent" value="yes" required>
-I confirm this assistant identity and its receiver, and authorize Worker access and the displayed notification mode.</label>
+I confirm this assistant identity and its receiver, and authorize workbench access and the displayed notification mode.</label>
 <button type="submit">Authorize and connect</button></form>"""
     CANCEL = '<form method="post"><button name="cancel" value="yes">Cancel</button></form>'
     STYLE = """body{font:16px system-ui,sans-serif;max-width:620px;margin:60px auto;padding:24px;color:#222}
@@ -80,7 +80,7 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
             self.authorizedRoute = None
             self.newConnection = False
 
-        connection = (f"<p>Worker connection {self.authorizedRoute} selected. Retry its notification fields.</p>"
+        connection = (f"<p>Workbench connection {self.authorizedRoute} selected. Retry its notification fields.</p>"
                       if self.authorizedRoute else self.CODE)
         sharing = self.WORK_SHARING if self.formRoutes else ""
 
@@ -102,7 +102,7 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
 
     def _authorize(self, fields: dict) -> str:
         if self.service.pairedRoutes() != self.formRoutes:
-            return '<p class="notice">Worker pairing changed since this form opened. Review and submit the updated form.</p>' + self._form()
+            return '<p class="notice">Workbench pairing changed since this form opened. Review and submit the updated form.</p>' + self._form()
 
         expected = {"assistantIdentity", "url", "header", "secret", "consent"}
 

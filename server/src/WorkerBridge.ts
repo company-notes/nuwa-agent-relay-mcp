@@ -31,6 +31,7 @@ export class WorkerBridge {
     const forwarded = new Request(target, request);
     forwarded.headers.delete('authorization');
     forwarded.headers.delete('cookie');
+
     const channel = channels.get(channels.idFromName(route));
 
     return channel.fetch(forwarded);

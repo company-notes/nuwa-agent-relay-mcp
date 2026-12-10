@@ -103,7 +103,9 @@ assert.equal(styles.status, 200, 'The guide stylesheet must load.');
 
 const workerPairing = await request('/worker-pairing');
 assert.equal(workerPairing.status, 200, 'The owner authorization URL must be publicly reachable.');
-assert.match(await workerPairing.text(), /href="nuwa-studio-worker:pair"/);
+const workerPairingText = await workerPairing.text();
+assert.match(workerPairingText, /<title>Nuwa Studio — Connect Workbench<\/title>/);
+assert.match(workerPairingText, /href="nuwa-studio-worker:pair"/);
 
 const sessionRouter = await request('/skills/session-router/SKILL.md');
 assert.equal(sessionRouter.status, 200, 'The official Session Router Skill must be served without a GitHub redirect.');

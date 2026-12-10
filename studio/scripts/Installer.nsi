@@ -45,6 +45,7 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
+  SetShellVarContext current
   ClearErrors
   SetOutPath "$INSTDIR"
   IfErrors installFailed
@@ -118,6 +119,7 @@ Section "Install"
   WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}\shell\open\command" "" '$\"$INSTDIR\nuwa-studio-worker.exe$\" pair'
   IfErrors installFailed
 
+  DetailPrint "Installing the workbench shortcut in $SMPROGRAMS\Nuwa Studio"
   CreateDirectory "$SMPROGRAMS\Nuwa Studio"
   CreateShortCut "$SMPROGRAMS\Nuwa Studio\Connect Worker Workbench.lnk" "$INSTDIR\nuwa-studio-worker.exe" "pair"
   IfErrors installFailed
@@ -148,6 +150,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  SetShellVarContext current
   DetailPrint "Stopping and removing the owned workbench task..."
   nsExec::ExecToLog /TIMEOUT=180000 '"$INSTDIR\nuwa-relay-mcp.exe" worker service-remove'
   Pop $0

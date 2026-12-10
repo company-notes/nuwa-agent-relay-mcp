@@ -546,6 +546,7 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
 
         image = self._screenshot()
         assert len(image) > 1024 * 1024
+
         prepared = self._exchange("worker_attachment_prepare", {
             "name": "layout.png", "mimeType": "image/png", "sizeBytes": len(image), "assistantIdentity": self.FIRST,
         })
@@ -559,6 +560,7 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
         self._reject("worker_attachment_upload", {"assistantIdentity": self.FIRST, "uploadTicket": "fake", "data": "AAAA"})
         request = self.client.build_request("POST", url, content=image, headers={"Content-Type": "image/png"})
         request.headers.pop("Authorization", None)
+
         pending = self.executor.submit(self.service.exchange, self.service.route())
         uploaded = self.client.send(request)
         assert uploaded.status_code == 201, uploaded.text
@@ -569,6 +571,7 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
                 "requestId": "chat-image-continue", "assistantIdentity": self.FIRST,
                 "attachments": [{"attachmentId": prepared["attachmentId"]}]}
         self._reject("work_continue", {**args, "assistantIdentity": self.SECOND}, reachesStudio=True)
+
         continued = self._exchange("work_continue", args)
         assert continued["job"]["jobId"] == jobID
         assert continued["notificationBound"] is True
@@ -577,6 +580,7 @@ class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
         snapshot = self.gateway.exchange({"jobId": jobID})
         assert len(snapshot["dispatches"]) == 2
         assert len(snapshot["attachments"]) == 1
+
         attachment = snapshot["attachments"][0]
         assert attachment["jobId"] == jobID
         assert attachment["mimeType"] == "image/png"

@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 class WorkerPairPage:
-    TITLE = "Nuwa Studio — Connect Workbench"
-    INTRO = """<h1>Connect your personal workbench</h1>
+    TITLE = "Nuwa Studio — Connect Worker Workbench"
+    INTRO = """<h1>Connect your Worker Workbench</h1>
 <p>Authorize workbench access and automatic work completion notifications together.
 This assistant can use approved workbench tools and view the work visible on this Windows workbench.</p>
 <p>Each assistant uses its own Bot ID or Agent Address. A shared OAuth connection may serve multiple assistants.

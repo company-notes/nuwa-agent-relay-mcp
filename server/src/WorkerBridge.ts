@@ -12,6 +12,30 @@ export class WorkerBridge {
 
   constructor(private readonly channels: WorkerBridgeNamespace, private readonly address: AddressAPIClient) {}
 
+  static attachmentRoute(path: string): string | undefined {
+    return /^\/worker-attachments\/([a-f0-9]{64})$/.exec(path)?.[1];
+  }
+
+  static async handleAttachment(request: Request, channels: WorkerBridgeNamespace, route: string): Promise<Response> {
+    if (request.method !== 'POST' || request.headers.has('origin')) {
+      return Response.json({ error: 'Attachment uploads require a private POST.' }, { status: 403 });
+    }
+
+    const token = new URL(request.url).searchParams.get('token');
+    if (!token || !/^[a-f0-9]{64}$/.test(token)) {
+      return Response.json({ error: 'Invalid or expired attachment upload.' }, { status: 401 });
+    }
+
+    const target = new URL('https://worker-channel.internal/attachment');
+    target.searchParams.set('token', token);
+    const forwarded = new Request(target, request);
+    forwarded.headers.delete('authorization');
+    forwarded.headers.delete('cookie');
+    const channel = channels.get(channels.idFromName(route));
+
+    return channel.fetch(forwarded);
+  }
+
   static handles(path: string): boolean {
     return ['/worker-bridge/pair', '/worker-bridge/poll', '/worker-bridge/result',
       '/worker-bridge/revoke'].includes(path);
@@ -70,15 +94,15 @@ export class WorkerBridge {
     const data = await this.remote('catalog');
 
     return { paired: data.paired === true, online: data.online === true,
-      connectionID: await this.connectionID(), tools: Protocol.catalog(data.tools) };
+      connectionID: await this.connectionID(), tools: Protocol.catalog(data.tools).filter((tool) => Protocol.publicTool(tool.name)) };
   }
 
   async revoke(): Promise<unknown> {
     return this.remote('revoke');
   }
 
-  async call(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
-    if (!Protocol.argumentsAllowed(name, args)) {
+  async call(name: string, args: Record<string, unknown>, requestURL: string): Promise<CallToolResult> {
+    if (!Protocol.publicTool(name) || !Protocol.argumentsAllowed(name, args)) {
       throw new APIError(403, 'worker_scope_denied', 'Tool or arguments are outside the approved Worker scope.');
     }
 
@@ -86,6 +110,20 @@ export class WorkerBridge {
 
     if (!Protocol.validResult(result)) {
       throw new APIError(502, 'worker_result_invalid', 'Worker returned an invalid tool response.');
+    }
+
+    if (name === Protocol.attachmentPrepare && result.isError !== true) {
+      const data = result.structuredContent;
+      if (!Protocol.object(data) || typeof data.uploadToken !== 'string' || !/^[a-f0-9]{64}$/.test(data.uploadToken)) {
+        throw new APIError(502, 'worker_attachment_invalid', 'Workbench did not return a valid upload capability.');
+      }
+
+      const { uploadToken, ...metadata } = data;
+      const uploadURL = new URL('/worker-attachments/' + await this.connectionID(), requestURL);
+      uploadURL.searchParams.set('token', uploadToken);
+      const prepared = { ...metadata, uploadUrl: uploadURL.href };
+
+      return { content: [{ type: 'text', text: JSON.stringify(prepared) }], structuredContent: prepared };
     }
 
     return result;

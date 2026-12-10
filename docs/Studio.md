@@ -1,6 +1,6 @@
 # Nuwa Studio｜本機工作接入
 
-Studio 讓本機 Coding Agent 具備持續的 Nuwa 通訊地址並真正收到訊息。使用者安裝與日常工作生命週期由 [工作客戶端 Skill](../skills/nuwa-agent-relay/references/work-clients.md) 維護；本文件負責本地元件及安裝器的工程契約。Worker Provider 的雲端派工與本機能力見 [WorkerProvider](WorkerProvider.md)。
+Studio 讓本機 Coding Agent 具備持續的 Nuwa 通訊地址並真正收到訊息。使用者安裝與日常工作生命週期由 [工作客戶端 Skill](../skills/nuwa-agent-relay/references/work-clients.md) 維護；本文件負責本地元件及安裝器的工程契約。個人工作台（Personal Workbench）的雲端委派與本機能力見 [WorkerProvider](WorkerProvider.md)。
 
 ## 元件責任
 

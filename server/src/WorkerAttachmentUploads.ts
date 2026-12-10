@@ -68,7 +68,9 @@ export class WorkerAttachmentUploads {
     const reservations = await this.active(storage);
     const reservation = reservations.find((item) => item.digest === digest);
 
-    await storage.put(this.storageKey, reservations.filter((item) => item.digest !== digest));
+    if (reservation) {
+      await storage.put(this.storageKey, reservations.filter((item) => item.digest !== digest));
+    }
 
     return reservation;
   }
@@ -87,6 +89,11 @@ export class WorkerAttachmentUploads {
     const reader = request.body.getReader();
     const bytes = new Uint8Array(reservation.sizeBytes);
     let offset = 0;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void reader.cancel().catch(() => undefined);
+    }, Math.max(1, Math.min(60_000, reservation.expiresAt - Date.now())));
 
     try {
       for (;;) {
@@ -106,10 +113,11 @@ export class WorkerAttachmentUploads {
       await reader.cancel();
       throw error;
     } finally {
+      clearTimeout(timer);
       reader.releaseLock();
     }
 
-    if (offset !== bytes.length) {
+    if (timedOut || offset !== bytes.length) {
       throw new Error('Attachment does not match the prepared byte size.');
     }
 

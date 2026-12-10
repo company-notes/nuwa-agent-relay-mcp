@@ -113,13 +113,13 @@ Section "Install"
 
   workerProtocolReady:
   ClearErrors
-  WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}" "" "URL:Nuwa Studio Workbench"
+  WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}" "" "URL:Nuwa Studio Worker Workbench"
   WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}" "URL Protocol" ""
   WriteRegStr HKCU "${WORKER_PROTOCOL_KEY}\shell\open\command" "" '$\"$INSTDIR\nuwa-studio-worker.exe$\" pair'
   IfErrors installFailed
 
   CreateDirectory "$SMPROGRAMS\Nuwa Studio"
-  CreateShortCut "$SMPROGRAMS\Nuwa Studio\Connect Workbench.lnk" "$INSTDIR\nuwa-studio-worker.exe" "pair"
+  CreateShortCut "$SMPROGRAMS\Nuwa Studio\Connect Worker Workbench.lnk" "$INSTDIR\nuwa-studio-worker.exe" "pair"
   IfErrors installFailed
   Delete "$SMPROGRAMS\Nuwa Studio\Connect Worker.lnk"
   IfErrors installFailed
@@ -169,7 +169,7 @@ Section "Uninstall"
   ClearErrors
   Delete "$INSTDIR\nuwa-studio-worker.exe"
   IfErrors uninstallFailed
-  Delete "$SMPROGRAMS\Nuwa Studio\Connect Workbench.lnk"
+  Delete "$SMPROGRAMS\Nuwa Studio\Connect Worker Workbench.lnk"
   Delete "$SMPROGRAMS\Nuwa Studio\Connect Worker.lnk"
   RMDir "$SMPROGRAMS\Nuwa Studio"
   Delete "$INSTDIR\nuwa-relay-mcp.exe"

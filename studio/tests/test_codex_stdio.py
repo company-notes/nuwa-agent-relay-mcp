@@ -24,6 +24,17 @@ class CodexMCPScenario:
 
                 return {tool.name for tool in result.tools}
 
+    @classmethod
+    async def verifyCatalog(cls, profile, codex, executable, expected):
+        for modern in (False, True):
+            scenario = cls(profile, codex, executable, modern)
+            discovered = await scenario.discover()
+            assert discovered == expected, (
+                f"Codex modern={modern} discovered {len(discovered)} of "
+                f"{len(expected)} direct SDK tools; missing={sorted(expected - discovered)}"
+            )
+            print(f"Codex modern={modern}: {len(discovered)} tools")
+
     def __init__(self, profile, codex, executable, modern):
         self.profile = profile
         self.codex = codex
@@ -116,11 +127,4 @@ class TestCodexStdio:
         ))
         assert {"sendToAgent", "relayReplyThread", "agentAddressStartWork"} <= expected
 
-        for modern in (False, True):
-            scenario = CodexMCPScenario(installerProfile, codex, executable, modern)
-            discovered = asyncio.run(scenario.discover())
-            assert discovered == expected, (
-                f"Codex modern={modern} discovered {len(discovered)} of "
-                f"{len(expected)} direct SDK tools; missing={sorted(expected - discovered)}"
-            )
-            print(f"Codex modern={modern}: {len(discovered)} tools")
+        asyncio.run(CodexMCPScenario.verifyCatalog(installerProfile, codex, executable, expected))

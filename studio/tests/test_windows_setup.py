@@ -61,7 +61,10 @@ class TestWindowsSetup:
     async def verifyMCP(cls, executable, profile):
         async with cls.runningMCP(executable, profile) as session:
             tools = await session.list_tools()
-            assert {"sendToAgent", "relayReplyThread"} <= {tool.name for tool in tools.tools}
+            names = {tool.name for tool in tools.tools}
+            assert {"sendToAgent", "relayReplyThread"} <= names
+
+            return names
 
     @classmethod
     async def verifyBlockedUpgrade(cls, setup, destination, executable, profile, identity):
@@ -198,18 +201,11 @@ class TestWindowsSetup:
         self.verifyClaudeRegistration(profile, claude, executable)
         profile.verifyAdditionalClients(executable)
         assert (profile.home / ".claude" / "skills" / "nuwa-agent-relay" / "SKILL.md").is_file()
-        asyncio.run(asyncio.wait_for(self.verifyMCP(executable, profile), timeout=90))
+        expected = asyncio.run(asyncio.wait_for(self.verifyMCP(executable, profile), timeout=90))
 
         # The installed command must also work through a real Codex client.
         codex = Path(os.environ["NUWA_TEST_CODEX_CLI"]).resolve()
-        expected = asyncio.run(asyncio.wait_for(
-            CodexMCPScenario.discoverDirect(executable, profile), timeout=90,
-        ))
-        for modern in (False, True):
-            scenario = CodexMCPScenario(profile, codex, executable, modern)
-            assert asyncio.run(scenario.discover()) == expected, (
-                f"Installed Relay MCP catalog differs through Codex (modern={modern})"
-            )
+        asyncio.run(CodexMCPScenario.verifyCatalog(profile, codex, executable, expected))
 
         # The isolated invalid auth file prevents cloud access. A saved pairing
         # exercises the real scheduled startup and graceful installer upgrade.

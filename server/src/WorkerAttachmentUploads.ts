@@ -31,6 +31,7 @@ export class WorkerAttachmentUploads {
 
   static async reserve(storage: AttachmentTransaction, args: Record<string, unknown>, result: Record<string, unknown>) {
     const data = result.structuredContent;
+
     if (!Protocol.object(data) || typeof data.uploadTicket !== 'string' ||
         data.uploadTicket.length > 4096 || typeof data.attachmentId !== 'string' ||
         !/^att_[A-Za-z0-9_-]{24}\.[a-f0-9]{64}$/.test(data.attachmentId) ||
@@ -90,6 +91,7 @@ export class WorkerAttachmentUploads {
     const bytes = new Uint8Array(reservation.sizeBytes);
     let offset = 0;
     let timedOut = false;
+
     const timer = setTimeout(() => {
       timedOut = true;
       void reader.cancel().catch(() => undefined);

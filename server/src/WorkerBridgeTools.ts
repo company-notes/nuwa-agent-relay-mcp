@@ -73,7 +73,7 @@ export class WorkerBridgeTools extends MCPToolSet {
     }
 
     const name = Protocol.object(message.params) ? message.params.name : undefined;
-    const workerCall = message.method === 'tools/call' && typeof name === 'string' && Protocol.allowed.has(name);
+    const workerCall = message.method === 'tools/call' && typeof name === 'string' && Protocol.publicTool(name);
 
     if (message.method !== 'tools/list' && !workerCall) {
       return;
@@ -88,26 +88,31 @@ export class WorkerBridgeTools extends MCPToolSet {
       tools = [];
     }
 
+    const canAttach = tools.some((tool) => tool.name === Protocol.attachmentPrepare);
+
     for (const tool of tools) {
-      this.installTool(tool);
+      const description = canAttach && ['work_start', 'work_continue'].includes(tool.name)
+        ? tool.description + ' For remote screenshots, call worker_attachment_prepare with your assistantIdentity, POST the original bytes to the returned HTTPS uploadUrl and use its confirmed attachmentId. FFL is not required.'
+        : tool.description;
+      this.installTool({ ...tool, description }, request.url);
     }
 
     if (workerCall && !tools.some((tool) => tool.name === name)) {
       this.installTool({
         name: name as string, description: 'Paired workbench tool currently unavailable.',
         inputSchema: { type: 'object', additionalProperties: true },
-      });
+      }, request.url);
     }
   }
 
-  private installTool(tool: WorkerTool): void {
+  private installTool(tool: WorkerTool, requestURL: string): void {
     this.server.registerTool(tool.name, {
       description: tool.description.includes('Worker Workbench') ? tool.description :
         WorkerBridgeTools.workbenchDiscovery + tool.description,
       inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema),
     }, async (args) => {
       try {
-        return await this.bridge.call(tool.name, args);
+        return await this.bridge.call(tool.name, args, requestURL);
       } catch (error) {
         WorkerBridgeTools.bridgeLogger.exception('worker_call_failed', error, { tool: tool.name });
 

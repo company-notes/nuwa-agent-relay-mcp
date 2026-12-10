@@ -1,19 +1,14 @@
 import { Logger } from './Logger';
 import { WorkerBridgeProtocol as Protocol, type WorkerPrincipal, type WorkerRequest, type WorkerTool } from './WorkerBridgeProtocol';
 import { WorkerRequestQueue } from './WorkerRequestQueue';
+import { WorkerAttachmentUploads, type AttachmentTransaction } from './WorkerAttachmentUploads';
 
 type PendingPair = { organizationID: string; remoteGrant: string; digest: string; expiresAt: number };
-type PairedDevice = { organizationID: string; remoteGrant: string; studioGrant: string };
+type PairedDevice = { organizationID: string; remoteGrant: string; studioGrant: string; pairID?: string };
 type PairState = PendingPair | PairedDevice;
 
-interface ChannelTransaction {
-  get<T>(key: string): Promise<T | undefined>;
-  put<T>(key: string, value: T): Promise<void>;
-  delete(key: string): Promise<boolean>;
-}
-
-interface ChannelStorage extends ChannelTransaction {
-  transaction<T>(operation: (storage: ChannelTransaction) => Promise<T>): Promise<T>;
+interface ChannelStorage extends AttachmentTransaction {
+  transaction<T>(operation: (storage: AttachmentTransaction) => Promise<T>): Promise<T>;
 }
 
 type WaitingStudio = { finish: (response: Response) => void; timer: ReturnType<typeof setTimeout> };
@@ -82,6 +77,7 @@ export class WorkerBridgeChannel {
 
       await storage.put<PairState>('binding', {
         organizationID: binding.organizationID, remoteGrant: binding.remoteGrant, studioGrant: principal.grant,
+        pairID: crypto.randomUUID(),
       });
 
       return WorkerBridgeChannel.response({ paired: true });
@@ -125,20 +121,16 @@ export class WorkerBridgeChannel {
     });
   }
 
-  private call(body: Record<string, unknown>): Promise<Response> | Response {
+  private enqueue(name: string, args: Record<string, unknown>): Promise<Response> | Response {
     if (!this.online()) {
       return WorkerBridgeChannel.failure('Studio is offline. Request was not dispatched.', 503);
     }
 
-    if (!Protocol.argumentsAllowed(body.name, body.arguments) ||
-        !this.catalog.some((tool) => tool.name === body.name)) {
+    if (!Protocol.argumentsAllowed(name, args) || !this.catalog.some((tool) => tool.name === name)) {
       return WorkerBridgeChannel.failure('This Worker tool is not currently authorized or available.', 403);
     }
 
-    const request: WorkerRequest = {
-      requestID: crypto.randomUUID(), name: body.name as string, arguments: body.arguments,
-    };
-
+    const request: WorkerRequest = { requestID: crypto.randomUUID(), name, arguments: args };
     const outcome = this.requests.enqueue(request);
 
     if (this.waiting) {
@@ -151,6 +143,113 @@ export class WorkerBridgeChannel {
     return outcome.then((value) => 'error' in value
       ? WorkerBridgeChannel.failure(value.error, value.status)
       : WorkerBridgeChannel.response(value.result));
+  }
+
+  private async call(body: Record<string, unknown>, principal: WorkerPrincipal, binding: PairState | undefined): Promise<Response> {
+    const name = body.name;
+    const args = body.arguments;
+
+    if (typeof name !== 'string' || !Protocol.publicTool(name) || !Protocol.argumentsAllowed(name, args)) {
+      return WorkerBridgeChannel.failure('This Worker tool is not currently authorized or available.', 403);
+    }
+
+    if (name !== Protocol.attachmentPrepare) {
+      return this.enqueue(name, args);
+    }
+
+    if (!this.catalog.some((tool) => tool.name === Protocol.attachmentUpload)) {
+      return WorkerBridgeChannel.failure('Native attachment upload is not currently available.', 403);
+    }
+
+    const response = await this.enqueue(name, args);
+    if (!response.ok) {
+      return response;
+    }
+
+    const result: unknown = await response.json();
+    if (!Protocol.object(result) || result.isError === true) {
+      return WorkerBridgeChannel.response(result);
+    }
+
+    // Bind the upload to the same OAuth pairing that authorized preparation.
+    const prepared = await this.state.storage.transaction(async (storage) => {
+      const current = await storage.get<PairState>('binding');
+      if (!WorkerBridgeChannel.authorized(current, principal, false) ||
+          !WorkerBridgeChannel.paired(binding) || !WorkerBridgeChannel.paired(current) ||
+          binding.studioGrant !== current.studioGrant || binding.pairID !== current.pairID) {
+        return undefined;
+      }
+
+      return WorkerAttachmentUploads.reserve(storage, args, result);
+    });
+
+    if (!prepared) {
+      return WorkerBridgeChannel.failure('Workbench authorization changed before attachment preparation completed.', 403);
+    }
+
+    return WorkerBridgeChannel.response({
+      content: [{ type: 'text', text: JSON.stringify(prepared) }], structuredContent: prepared,
+    });
+  }
+
+  private async upload(request: Request): Promise<Response> {
+    const token = new URL(request.url).searchParams.get('token');
+    if (request.method !== 'POST' || request.headers.has('origin')) {
+      return WorkerBridgeChannel.failure('Attachment uploads require a private POST.', 403);
+    }
+
+    if (!token || !WorkerAttachmentUploads.tokenPattern.test(token)) {
+      return WorkerBridgeChannel.failure('Invalid or expired attachment upload.', 401);
+    }
+
+    const reserved = await this.state.storage.transaction(async (storage) => {
+      const binding = await storage.get<PairState>('binding');
+      if (!WorkerBridgeChannel.paired(binding)) {
+        return undefined;
+      }
+
+      const reservation = await WorkerAttachmentUploads.take(storage, token);
+
+      return reservation && { binding, reservation };
+    });
+
+    if (!reserved) {
+      return WorkerBridgeChannel.failure('Invalid or expired attachment upload.', 401);
+    }
+
+    const { binding, reservation } = reserved;
+    let data: string;
+    try {
+      data = await WorkerAttachmentUploads.read(request, reservation);
+    } catch (error) {
+      WorkerBridgeChannel.logger.exception('attachment_body_rejected', error);
+      return WorkerBridgeChannel.failure('Upload does not match the prepared file. Prepare a new upload.', 400);
+    }
+
+    const current = await this.state.storage.get<PairState>('binding');
+    if (!WorkerBridgeChannel.paired(current) || current.organizationID !== binding.organizationID ||
+        current.remoteGrant !== binding.remoteGrant || current.studioGrant !== binding.studioGrant ||
+        current.pairID !== binding.pairID) {
+      return WorkerBridgeChannel.failure('Workbench authorization changed.', 403);
+    }
+
+    const response = await this.enqueue(Protocol.attachmentUpload, {
+      assistantIdentity: reservation.assistantIdentity, uploadTicket: reservation.uploadTicket, data,
+    });
+    if (!response.ok) {
+      return response;
+    }
+
+    const result: unknown = await response.json();
+    const uploaded = Protocol.object(result) ? result.structuredContent : undefined;
+    if (!Protocol.object(result) || result.isError === true || !Protocol.object(uploaded) ||
+        uploaded.uploaded !== true || uploaded.sizeBytes !== reservation.sizeBytes ||
+        uploaded.mimeType !== reservation.mimeType) {
+      return WorkerBridgeChannel.failure('Native upload failed or could not be confirmed. Prepare a new upload.', 502);
+    }
+
+    return WorkerBridgeChannel.response({ attachmentId: reservation.attachmentId,
+      mimeType: reservation.mimeType, sizeBytes: reservation.sizeBytes, status: 'uploaded' }, 201);
   }
 
   private result(body: Record<string, unknown>): Response {
@@ -182,6 +281,7 @@ export class WorkerBridgeChannel {
       }
 
       await storage.delete('binding');
+      await storage.delete(WorkerAttachmentUploads.storageKey);
 
       return true;
     });
@@ -204,6 +304,10 @@ export class WorkerBridgeChannel {
 
   async fetch(request: Request): Promise<Response> {
     try {
+      if (new URL(request.url).pathname === '/attachment') {
+        return await this.upload(request);
+      }
+
       const body = await request.json() as Record<string, unknown>;
       const principal = body.principal as WorkerPrincipal;
       const operation = new URL(request.url).pathname;
@@ -238,7 +342,7 @@ export class WorkerBridgeChannel {
 
       switch (operation) {
         case '/poll': return this.poll(body);
-        case '/call': return this.call(body);
+        case '/call': return await this.call(body, principal, binding);
         case '/result': return this.result(body);
         default: return WorkerBridgeChannel.failure('Unknown Worker channel operation.', 404);
       }

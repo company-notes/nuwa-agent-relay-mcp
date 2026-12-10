@@ -2,9 +2,13 @@
 
 import json
 import os
+import random
+import struct
+import zlib
 import ssl
 import subprocess
 import time
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -502,4 +506,105 @@ def test_owner_adds_second_oauth_connection_without_displacing_first(tmp_path, m
     monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "studio"))
 
     with SeparateWorkerConnections(tmp_path, os.environ["NUWA_TEST_GATEWAY_ROOT"]) as scenario:
+        scenario.run()
+
+class WorkAttachmentFlow(CombinedWorkerAuthorizationFlow):
+    """Original screenshot bytes cross the real HTTPS/Studio/Gateway boundary."""
+
+    @staticmethod
+    def _screenshot():
+        # A valid, deterministic RGB PNG with incompressible pixels, larger than
+        # the ordinary 1 MiB MCP envelope. No browser/model dependency here.
+        width, height = 1024, 512
+        rng = random.Random(174)
+        pixels = b"".join(b"\x00" + rng.randbytes(width * 3) for index in range(height))
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        return (b"\x89PNG\r\n\x1a\n" +
+                chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+    def run(self):
+        code = self._tool("worker_provider_pair", {})["pairingCode"]
+        self._authorizeAssistant(self.FIRST, self.RECEIVER_KEY, code)
+        self._authorizeAssistant(self.SECOND, "other-test-key")
+        assert self._discover(self.FIRST)["registered"] is True
+
+        tools = self._rpc("tools/list", {})["tools"]
+        names = {tool["name"] for tool in tools}
+        assert "worker_attachment_prepare" in names, "The remote assistant must have a reachable native upload path."
+        assert "worker_attachment_upload" not in names, "The private byte forwarding operation is not a model tool."
+        assert "fflShareFile" not in names, "The scenario does not install FFL."
+
+        started = self._exchange("work_start", {
+            "task": "Build the chat UI", "requestId": "chat-image-start", "assistantIdentity": self.FIRST,
+        })
+        jobID = started["job"]["jobId"]
+        self.gateway.exchange({"jobId": jobID})
+
+        image = self._screenshot()
+        assert len(image) > 1024 * 1024
+
+        prepared = self._exchange("worker_attachment_prepare", {
+            "name": "layout.png", "mimeType": "image/png", "sizeBytes": len(image), "assistantIdentity": self.FIRST,
+        })
+        url = prepared["uploadUrl"]
+        assert url.startswith(self.cloud.info["origin"] + "/worker-attachments/")
+        assert "uploadTicket" not in prepared
+
+        denied = self.client.post(url, content=image, headers={"Content-Type": "image/png", "Origin": "https://foreign.invalid"})
+        assert denied.status_code == 403
+
+        self._reject("worker_attachment_upload", {"assistantIdentity": self.FIRST, "uploadTicket": "fake", "data": "AAAA"})
+        request = self.client.build_request("POST", url, content=image, headers={"Content-Type": "image/png"})
+        request.headers.pop("Authorization", None)
+
+        pending = self.executor.submit(self.service.exchange, self.service.route())
+        uploaded = self.client.send(request)
+        assert uploaded.status_code == 201, uploaded.text
+        pending.result(timeout=60)
+        assert self.client.post(url, content=image, headers={"Content-Type": "image/png"}).status_code == 401
+
+        args = {"jobId": jobID, "message": "Inspect the original screenshot; do not edit code",
+                "requestId": "chat-image-continue", "assistantIdentity": self.FIRST,
+                "attachments": [{"attachmentId": prepared["attachmentId"]}]}
+        self._reject("work_continue", {**args, "assistantIdentity": self.SECOND}, reachesStudio=True)
+
+        continued = self._exchange("work_continue", args)
+        assert continued["job"]["jobId"] == jobID
+        assert continued["notificationBound"] is True
+        assert self._exchange("work_continue", args)["replayed"] is True
+
+        snapshot = self.gateway.exchange({"jobId": jobID})
+        assert len(snapshot["dispatches"]) == 2
+        assert len(snapshot["attachments"]) == 1
+
+        attachment = snapshot["attachments"][0]
+        assert attachment["jobId"] == jobID
+        assert attachment["mimeType"] == "image/png"
+        assert attachment["data"] == b64encode(image).decode("ascii")
+
+        # Incorrect MIME spends the capability without invoking a local tool.
+        invalid = self._exchange("worker_attachment_prepare", {
+            "name": "bad.png", "mimeType": "image/png", "sizeBytes": 8, "assistantIdentity": self.FIRST,
+        })
+        invalidURL = invalid["uploadUrl"]
+        assert self.client.post(invalidURL, content=b"notimage", headers={"Content-Type": "text/plain"}).status_code == 400
+        assert self.client.post(invalidURL, content=b"notimage", headers={"Content-Type": "image/png"}).status_code == 401
+
+        # Revoking the OAuth pairing invalidates outstanding cloud capabilities.
+        outstanding = self._exchange("worker_attachment_prepare", {
+            "name": "pending.png", "mimeType": "image/png", "sizeBytes": 8, "assistantIdentity": self.FIRST,
+        })
+        self._tool("worker_provider_revoke", {})
+        assert self.client.post(outstanding["uploadUrl"], content=b"notimage", headers={"Content-Type": "image/png"}).status_code == 401
+
+
+@pytest.mark.skipif(not os.environ.get("NUWA_TEST_GATEWAY_ROOT"), reason="Requires pinned Gateway fixture and Node dependencies")
+def test_remote_screenshot_reaches_the_existing_job_without_ffl(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "studio"))
+
+    with WorkAttachmentFlow(tmp_path, os.environ["NUWA_TEST_GATEWAY_ROOT"]) as scenario:
         scenario.run()

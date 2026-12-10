@@ -9,7 +9,11 @@ export class WorkerBridgeProtocol {
   private static readonly identityTools = new Set(provider.identityTools);
   private static readonly privateFields = ['notificationRouteId', 'notificationSetupToken', 'setupId', 'connectionId'];
   static readonly allowed = new Set(provider.tools);
+  static readonly internal = new Set(provider.internalTools);
+  static readonly attachmentPrepare = 'worker_attachment_prepare';
+  static readonly attachmentUpload = 'worker_attachment_upload';
   static readonly maxSize = 1_048_576;
+  static readonly maxAttachmentBytes = 5 * 1024 * 1024;
 
   static object(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -64,6 +68,10 @@ export class WorkerBridgeProtocol {
     }
 
     return !Object.hasOwn(args, 'assistantIdentity');
+  }
+
+  static publicTool(name: string): boolean {
+    return this.allowed.has(name) && !this.internal.has(name);
   }
 
   static error(message: string): CallToolResult {

@@ -13,13 +13,17 @@
     "worker_task_plan",
     "worker_task_start",
     "worker_delivery_open",
-    "worker_notification_status"
+    "worker_notification_status",
+    "worker_attachment_prepare",
+    "worker_attachment_upload"
   ],
   "identityTools": [
     "work_start",
     "worker_task_start",
     "work_continue",
-    "worker_notification_status"
+    "worker_notification_status",
+    "worker_attachment_prepare",
+    "worker_attachment_upload"
   ],
   "assistantIdentitySchema": {
     "type": "object",
@@ -50,5 +54,8 @@
     ],
     "additionalProperties": false,
     "description": "Your own stable Bot ID (type=bot, platform, botId), or canonical Agent Address (type=agentAddress, address). Use your actual identity, not another assistant's."
-  }
+  },
+  "internalTools": [
+    "worker_attachment_upload"
+  ]
 }

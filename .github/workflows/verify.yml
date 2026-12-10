@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: company-notes/ai-worker-gateway
-          ref: c09a6f3110776278f94f2d49be14dbe75e3a1433
+          ref: 50b47ad6adc0e95f379db444b2c99a2c9fdb76e9
           path: .test-deps/ai-worker-gateway
           persist-credentials: false
       - uses: actions/setup-node@v5

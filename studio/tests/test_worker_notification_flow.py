@@ -252,8 +252,8 @@ class CombinedWorkerAuthorizationFlow(WorkerNotificationFlow):
             try:
                 tab = browser.new_page()
                 tab.goto(server.url)
-                assert tab.title() == "Nuwa Studio — Connect Workbench"
-                assert tab.get_by_role("heading", name="Connect your personal workbench").count() == 1
+                assert tab.title() == "Nuwa Studio — Connect Worker Workbench"
+                assert tab.get_by_role("heading", name="Connect your Worker Workbench").count() == 1
                 assert tab.get_by_text("Workbench connection ID or one-time pairing code", exact=True).count() == 1
 
                 assert tab.locator('[name="assistantIdentity"]').count() == 1, "One shared connection needs per-assistant authorization."

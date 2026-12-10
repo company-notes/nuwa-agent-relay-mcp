@@ -41,6 +41,8 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
     const landing = await this.base.application.handle(new Request(authorizationURL));
     assert.equal(landing.status, 200);
     const html = await landing.text();
+    assert.match(html, /<title>Nuwa Studio — Connect Workbench<\/title>/);
+    assert.match(html, /<h1>Connect your personal workbench<\/h1>/);
     assert.match(html, /href="nuwa-studio-worker:pair"/);
     assert.ok(!html.includes(pairingCode), 'The public entrypoint must never contain the pairing secret.');
     assert.doesNotMatch(html, /<script|http-equiv="refresh"|<form/i,
@@ -348,6 +350,8 @@ test('a new assistant on a paired offline Worker receives a complete owner hando
     assert.deepEqual(status.tools, []);
     assert.equal(status.authorizationURL, 'https://mcp.agent-relay.company-notes.com/worker-pairing');
     assert.match(status.authorizationInstructions, /Never use Computer Use/);
+    assert.match(status.authorizationInstructions, /連接個人工作台/);
+    assert.match(status.authorizationInstructions, /工作台完成通知/);
     assert.match(status.authorizationInstructions, /Rakazo.*schedule_list.*schedule_create/);
     assert.match(status.authorizationInstructions, /type, platform, botId/);
     assert.match(status.authorizationInstructions, /Webhook URL.*key.*chat/i);

@@ -93,8 +93,13 @@ export class WorkerBridge {
   async catalog(): Promise<WorkerCatalog> {
     const data = await this.remote('catalog');
 
+    const catalog = Protocol.catalog(data.tools);
+    const canUpload = catalog.some((tool) => tool.name === Protocol.attachmentUpload);
+    const tools = catalog.filter((tool) => Protocol.publicTool(tool.name) &&
+      (tool.name !== Protocol.attachmentPrepare || canUpload));
+
     return { paired: data.paired === true, online: data.online === true,
-      connectionID: await this.connectionID(), tools: Protocol.catalog(data.tools).filter((tool) => Protocol.publicTool(tool.name)) };
+      connectionID: await this.connectionID(), tools };
   }
 
   async revoke(): Promise<unknown> {

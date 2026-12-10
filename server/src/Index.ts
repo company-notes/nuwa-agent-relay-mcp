@@ -83,6 +83,22 @@ export class HTTPMCPApplication {
       return new Response('Not found', { status: 404 });
     }
 
+    const attachmentRoute = WorkerBridge.attachmentRoute(url.pathname);
+    if (attachmentRoute) {
+      if (!this.env.WORKER_BRIDGE) {
+        return Response.json({ error: 'Worker bridge is unavailable.' }, { status: 503 });
+      }
+
+      try {
+        return await WorkerBridge.handleAttachment(request, this.env.WORKER_BRIDGE, attachmentRoute);
+      } catch (error) {
+        HTTPMCPApplication.logger.exception('worker_attachment_failed', error);
+
+        return Response.json({ error: 'Attachment upload could not be confirmed. Prepare a new upload.' },
+          { status: 502, headers: { 'cache-control': 'no-store' } });
+      }
+    }
+
     const oauth = new OAuthResourceServer(this.env);
     const resource = MCPResource.path(url.pathname);
     const metadataPath = MCPResource.metadataPath(url.pathname);

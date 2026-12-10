@@ -38,6 +38,15 @@ class TestWindowsSetup:
             assert winreg.QueryValueEx(key, "")[0] == f'"{worker}" pair'
 
     @classmethod
+    def workbenchShortcuts(cls):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as key:
+            programs = Path(winreg.QueryValueEx(key, "Programs")[0])
+
+        folder = programs / "Nuwa Studio"
+
+        return folder / "Connect Workbench.lnk", folder / "Connect Worker.lnk"
+
+    @classmethod
     def registration(cls):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cls.REG_KEY) as key:
             return {
@@ -172,6 +181,9 @@ class TestWindowsSetup:
         assert manager.status() == WorkerTaskState.READY
         self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
+        shortcut, legacyShortcut = self.workbenchShortcuts()
+        assert shortcut.is_file()
+        assert not legacyShortcut.exists()
 
         # A GUI-subsystem binary starts without allocating a console, and an
         # unpaired install exits without calling the cloud or local Gateway.
@@ -211,11 +223,16 @@ class TestWindowsSetup:
             self.verifyBlockedUpgrade(setup, destination, executable, profile, identity), timeout=120,
         ))
 
+        # Exercise the old display-name shortcut left by a prior release.
+        shortcut.rename(legacyShortcut)
+
         # Retry the same installer after the running MCP has closed normally.
         profile.run(str(setup), "/S", f"/D={destination}", timeout=300)
         self.waitForWorker(manager, workerLog)
         self.waitForNativeInbox(nativeManager)
         self.verifyWorkerProtocol(worker)
+        assert shortcut.is_file()
+        assert not legacyShortcut.exists()
         assert self.registration()["DisplayVersion"] == expectedVersion
         assert Path(profile.servers()["nuwa-agent-relay-studio"]["command"]) == executable
         assert (profile.skill / "SKILL.md").is_file()
@@ -226,6 +243,8 @@ class TestWindowsSetup:
         profile.run(str(uninstaller), "/S", timeout=300)
         self.waitForUninstall(executable, uninstaller)
         assert not worker.exists()
+        assert not shortcut.exists()
+        assert not legacyShortcut.exists()
         assert manager.status() == WorkerTaskState.ABSENT
         assert nativeManager.status() == WorkerTaskState.ABSENT
         with pytest.raises(FileNotFoundError):

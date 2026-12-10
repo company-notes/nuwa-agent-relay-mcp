@@ -17,6 +17,8 @@ if os.name == "nt":
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from test_codex_stdio import CodexMCPScenario
+
 from src.Config import LocalConfig
 from src.WorkerServiceManager import WindowsNativeInboxService, WindowsWorkerService, WorkerTaskState
 
@@ -197,6 +199,17 @@ class TestWindowsSetup:
         profile.verifyAdditionalClients(executable)
         assert (profile.home / ".claude" / "skills" / "nuwa-agent-relay" / "SKILL.md").is_file()
         asyncio.run(asyncio.wait_for(self.verifyMCP(executable, profile), timeout=90))
+
+        # The installed command must also work through a real Codex client.
+        codex = Path(os.environ["NUWA_TEST_CODEX_CLI"]).resolve()
+        expected = asyncio.run(asyncio.wait_for(
+            CodexMCPScenario.discoverDirect(executable, profile), timeout=90,
+        ))
+        for modern in (False, True):
+            scenario = CodexMCPScenario(profile, codex, executable, modern)
+            assert asyncio.run(scenario.discover()) == expected, (
+                f"Installed Relay MCP catalog differs through Codex (modern={modern})"
+            )
 
         # The isolated invalid auth file prevents cloud access. A saved pairing
         # exercises the real scheduled startup and graceful installer upgrade.

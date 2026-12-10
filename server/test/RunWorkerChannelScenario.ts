@@ -39,7 +39,7 @@ class WorkerChannelServer extends WorkerChannelScenario {
     const result = await this.base.application.handle(new Request(new URL(request.url!, this.origin), {
       method: request.method,
       headers,
-      ...(request.method === 'POST' ? { body: Buffer.concat(chunks).toString('utf8') } : {}),
+      ...(request.method === 'POST' ? { body: Buffer.concat(chunks) } : {}),
     }));
 
     response.writeHead(result.status, Object.fromEntries(result.headers.entries()));

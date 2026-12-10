@@ -112,6 +112,8 @@ assert.equal(sessionRouter.status, 200, 'The official Session Router Skill must 
 assert.match(sessionRouter.headers.get('content-type') || '', /text\/markdown/);
 const sessionRouterText = await sessionRouter.text();
 assert.match(sessionRouterText, /name: session-router/);
+assert.match(sessionRouterText, /`worker_attachment_prepare`/);
+assert.match(sessionRouterText, /原生附件路徑不需要 FFL/);
 assert.match(sessionRouterText, /`worker_\*`、`work_\*`、`fleet_\*`/);
 assert.match(sessionRouterText, /個人工作台（Worker Workbench）/);
 assert.match(sessionRouterText, /\[連接個人工作台\]\(authorizationURL\)/);

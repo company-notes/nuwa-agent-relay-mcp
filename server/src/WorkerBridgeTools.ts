@@ -14,9 +14,12 @@ export class WorkerBridgeTools extends MCPToolSet {
     super(server);
   }
 
-  private static readonly ownerHandoff = 'Never use Computer Use, your own browser, remote desktop, xdg-open or form submission for Personal Workbench authorization. ' +
+  private static readonly workbenchDiscovery = 'Worker Workbench (personal workbench / 個人工作台) uses the existing worker_*, work_* and fleet_* MCP tools; no workbench_* tools are required. ';
+
+  private static readonly ownerHandoff = 'Never use Computer Use, your own browser, remote desktop, xdg-open or form submission for Worker Workbench authorization. ' +
     'The owner opens the clickable authorizationURL on their actual Windows workbench computer. ' +
-    'Use Personal Workbench and Work Delegation in user-facing messages (Traditional Chinese: 個人工作台 and 工作委派). Label the authorization link 連接個人工作台 in Chinese or Connect Workbench in English; name a new completion Routine 工作台完成通知 or Workbench completion notifications. Reuse existing verified receivers and Routines, regardless of their original display names. ' +
+    'Use Worker Workbench and Work Delegation in user-facing messages (Traditional Chinese: 個人工作台 and 工作委派). Label the authorization link 連接個人工作台 in Chinese or Connect Worker Workbench in English; name a new completion Routine 工作台完成通知 or Worker Workbench completion notifications. Reuse existing verified receivers and Routines, regardless of their original display names. ' +
+    WorkerBridgeTools.workbenchDiscovery +
     'On an explicit connection request, prepare your own stable assistant identity and native receiver before handing off. ' +
     'Rakazo: use schedule_list and schedule_create (webhook-only, on: { webhook: true }) to create or verify your own Routine even if the workbench is paired but offline. ' +
     'OpenMausBot and GrokBot likewise use their own native webhook receiver. A Bot identity requires type, platform, botId. Never use Agent Address manual mode for these Bots. ' +
@@ -49,7 +52,7 @@ export class WorkerBridgeTools extends MCPToolSet {
           authorizationURL: WorkerPairingPage.authorizationURL(request.url),
           authorizationInstructions: WorkerBridgeTools.ownerHandoff + pairingGuidance + onlineGuidance };
       });
-    this.register('worker_provider_revoke', 'Revoke this OAuth connection\'s paired Studio. Requires owner approval.', {},
+    this.register('worker_provider_revoke', 'Worker Workbench: Revoke this OAuth connection\'s paired Studio. Requires owner approval.', {},
       () => this.bridge.revoke());
 
     if (request.method !== 'POST') {
@@ -99,7 +102,8 @@ export class WorkerBridgeTools extends MCPToolSet {
 
   private installTool(tool: WorkerTool): void {
     this.server.registerTool(tool.name, {
-      description: tool.description,
+      description: tool.description.includes('Worker Workbench') ? tool.description :
+        WorkerBridgeTools.workbenchDiscovery + tool.description,
       inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema),
     }, async (args) => {
       try {

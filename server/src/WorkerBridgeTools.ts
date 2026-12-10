@@ -73,7 +73,7 @@ export class WorkerBridgeTools extends MCPToolSet {
     }
 
     const name = Protocol.object(message.params) ? message.params.name : undefined;
-    const workerCall = message.method === 'tools/call' && typeof name === 'string' && Protocol.allowed.has(name);
+    const workerCall = message.method === 'tools/call' && typeof name === 'string' && Protocol.publicTool(name);
 
     if (message.method !== 'tools/list' && !workerCall) {
       return;
@@ -89,25 +89,25 @@ export class WorkerBridgeTools extends MCPToolSet {
     }
 
     for (const tool of tools) {
-      this.installTool(tool);
+      this.installTool(tool, request.url);
     }
 
     if (workerCall && !tools.some((tool) => tool.name === name)) {
       this.installTool({
         name: name as string, description: 'Paired workbench tool currently unavailable.',
         inputSchema: { type: 'object', additionalProperties: true },
-      });
+      }, request.url);
     }
   }
 
-  private installTool(tool: WorkerTool): void {
+  private installTool(tool: WorkerTool, requestURL: string): void {
     this.server.registerTool(tool.name, {
       description: tool.description.includes('Worker Workbench') ? tool.description :
         WorkerBridgeTools.workbenchDiscovery + tool.description,
       inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema),
     }, async (args) => {
       try {
-        return await this.bridge.call(tool.name, args);
+        return await this.bridge.call(tool.name, args, requestURL);
       } catch (error) {
         WorkerBridgeTools.bridgeLogger.exception('worker_call_failed', error, { tool: tool.name });
 

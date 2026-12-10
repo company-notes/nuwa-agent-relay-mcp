@@ -44,7 +44,7 @@ class TestWindowsSetup:
 
         folder = programs / "Nuwa Studio"
 
-        return folder / "Connect Workbench.lnk", folder / "Connect Worker.lnk"
+        return folder / "Connect Worker Workbench.lnk", folder / "Connect Worker.lnk"
 
     @classmethod
     def registration(cls):

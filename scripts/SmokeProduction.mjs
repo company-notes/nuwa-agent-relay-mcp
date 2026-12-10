@@ -104,7 +104,7 @@ assert.equal(styles.status, 200, 'The guide stylesheet must load.');
 const workerPairing = await request('/worker-pairing');
 assert.equal(workerPairing.status, 200, 'The owner authorization URL must be publicly reachable.');
 const workerPairingText = await workerPairing.text();
-assert.match(workerPairingText, /<title>Nuwa Studio — Connect Workbench<\/title>/);
+assert.match(workerPairingText, /<title>Nuwa Studio — Connect Worker Workbench<\/title>/);
 assert.match(workerPairingText, /href="nuwa-studio-worker:pair"/);
 
 const sessionRouter = await request('/skills/session-router/SKILL.md');
@@ -112,7 +112,8 @@ assert.equal(sessionRouter.status, 200, 'The official Session Router Skill must 
 assert.match(sessionRouter.headers.get('content-type') || '', /text\/markdown/);
 const sessionRouterText = await sessionRouter.text();
 assert.match(sessionRouterText, /name: session-router/);
-assert.match(sessionRouterText, /個人工作台（Personal Workbench）/);
+assert.match(sessionRouterText, /`worker_\*`、`work_\*`、`fleet_\*`/);
+assert.match(sessionRouterText, /個人工作台（Worker Workbench）/);
 assert.match(sessionRouterText, /\[連接個人工作台\]\(authorizationURL\)/);
 assert.match(sessionRouterText, /沿用既有 Routine，不因用語更新重新建立或重新配對/);
 assert.match(sessionRouterText, /規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派/);

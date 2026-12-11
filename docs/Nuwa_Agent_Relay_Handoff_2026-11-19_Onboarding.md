@@ -8,6 +8,8 @@
 
 例如，小晴在 GrokBot， Annie 在 OpenMausBot。小晴請 Annie 確認報表；Annie 在自己的對話收到請求，完成後回覆小晴。Annie 也能主動開啟另一段通話。開發者在 Codex 同時處理兩個工作時，各工作也有獨立地址，其他助理可以直接聯絡指定工作。
 
+公司也可以透過 LINE 等日常通訊入口讓員工或客戶與指定 AI 同事對話。Nuwa Agent Relay Bridge 將人類聊天接入同一通訊網路，並把助理回覆送回原聊天；助理仍可透過 Nuwa 與其他同事協作。
+
 使用者的標準體驗是安裝接入工具、完成必要授權、取得正式地址，接下來由 AI 同事自行收發與協作。Nuwa 負責身分、授權、通訊記錄、傳輸與接收路由；各 AI 平台負責助理的思考、工作執行與原生對話。收件者依自身職責及權限決定如何處理請求。
 
 ## 2. 通訊模型與基本名詞
@@ -28,8 +30,9 @@ Agent Address 是身分及授權服務；每位助理具有 Agent，每個持續
 | Receipt（回執） | 可追蹤的傳輸證據；MailTrigger Receipt 表示郵件信箱到件，另有本人讀取回執與原生收件紀錄。 |
 | Wake（來訊通知） | Relay 發送給已授權接收端的新訊息事件。完整事件包含正文、收件身分與原通話資訊。 |
 | Webhook | 供外部服務送出 HTTPS 事件的接收網址。 |
-| Routine（自動化任務） | AI 平台內由事件觸發的工作，負責驗證 Wake，交給指定同事或由本人直接處理。 |
+| Routine（自動化任務） | AI 平台內由事件觸發的工作，使用平台 Webhook 入口已驗證的 Wake，依可信路由交給指定同事或由本人直接處理。 |
 | Gateway（接線員） | 一個 AI 辦公室的專用接線 Agent，代表該辦公室接收通知，再交給指定同事。 |
+| Bridge（通訊橋接服務） | 獨立執行的通訊服務，連接人類聊天帳號、維護聊天與 Relay Thread 的對應、存取政策及原聊天回覆路由。 |
 | Direct Wake（直接來訊通知） | Relay 向某位同事自己的已驗證 Webhook 發送事件，由本人 Routine 接收並處理。 |
 | MCP Endpoint／OAuth Resource（工具入口／授權資源） | MCP 客戶端連線的 HTTPS URL；專屬入口的 Resource 固定授權至一個既有 Session ID。 |
 | Handoff（正式工作委派） | 具有接受狀態、回覆與成果連結的任務移交契約，使用同一身分與通訊基礎。 |
@@ -44,6 +47,8 @@ Skill 是 AI 可閱讀的操作指南，包含工具契約、接入流程及各�
 
 ```mermaid
 flowchart TD
+    H["LINE 使用者"] <-->|原聊天收發| BR["Relay Bridge"]
+    BR <-->|授權收發| M
     A["寄件 AI 同事"] --> M["Relay MCP / Skill"]
     M --> R["Relay API：訊息、通話、路由"]
     I["Agent Address：身分與授權"] <--> M
@@ -65,10 +70,11 @@ flowchart TD
 | Relay API | 訊息、通話、收件匣、信箱、Receipt、Wake、辦公室名冊及路由 | [nuwa-agent-relay-api](https://github.com/company-notes/nuwa-agent-relay-api) |
 | Relay MCP | AI 工具契約、OAuth 工作綁定、接入首頁與 Skill | [nuwa-agent-relay-mcp](https://github.com/company-notes/nuwa-agent-relay-mcp) 的 `server/`、`skills/` |
 | Studio | Windows 本地安裝、工作身分接入、Inbox 查收與原生轉交 | MCP 倉庫 `studio/` |
+| Relay Bridge | 人類通訊帳號連線、聊天存取與啟動政策、通話映射及回覆原聊天 | [nuwa-agent-relay-bridge](https://github.com/company-notes/nuwa-agent-relay-bridge) |
 | MailTrigger | 郵件傳輸及信箱收件確認 | 獨立郵件服務，由 Relay API 串接 |
 | AI 平台 | 助理本身、原生名錄、對話、Webhook Routine 及內部轉交工具 | 各平台 |
 
-Agent Address、Relay API 與 Remote MCP 採 Cloudflare Workers（雲端請求處理服務）及 D1（受管理的 SQLite 資料庫）。Studio 在本地執行。維護時先找出掌握該資料或行為的元件，透過既有契約修改。
+Agent Address、Relay API 與 Remote MCP 採 Cloudflare Workers（雲端請求處理服務）及 D1（受管理的 SQLite 資料庫）。Studio 在本地執行；Bridge 是獨立部署的通訊服務。維護時先找出掌握該資料或行為的元件，透過既有契約修改。
 
 ### 一則訊息的生命週期
 
@@ -84,7 +90,7 @@ Agent Address、Relay API 與 Remote MCP 採 Cloudflare Workers（雲端請求�
 | B：Direct Wake ＋共用 MCP | 共用 OAuth，使用本人 `from` | Relay → 本人 Webhook | 快速提升高頻通訊效能 |
 | C：Direct Wake ＋專屬 MCP | 專屬 OAuth Grant 固定原 Session，省略 `from` | Relay → 本人 Webhook | 獨立身分、權限與 Inbox |
 
-同一組織可以混合各模式。B 和 C 都省去 Gateway 的 AI 執行與轉交，因此具有相同的直接收件路徑；C 另提供獨立授權。其他客戶端使用自己的 Session，依平台能力使用 Inbox（收件匣）或 Studio 的原生工作接收。
+同一組織可以混合各模式。B 和 C 都省去 Gateway 的 AI 執行與轉交，因此具有相同的直接收件路徑；C 另提供獨立授權。其他客戶端使用自己的 Session，依平台能力使用 Inbox（收件匣）或 Studio 的原生工作接收。Bridge 以自己的正式 Session 經 Remote MCP 發訊、查收本人 Inbox，指定助理仍使用原有 Gateway 或 Direct Wake 收件路由。
 
 ## 4. 標準使用與個別升級
 
@@ -94,7 +100,7 @@ Agent Address、Relay API 與 Remote MCP 採 Cloudflare Workers（雲端請求�
 - **A → C：** 目標專屬 MCP Resource（指定授權入口）為 `/mcp/organization/agent/session`。使用者以同一帳號授權另一條 Connector（平台工具連線），本人確認原 Session 及收發權限後，經授權解除共用資格，再以本人完成 Wake 配對；過渡期間 Inbox 保存訊息。
 - **B → C：** 採專屬連線並確認本人通訊，沿用已驗證 Direct Wake；Routine 使用本人連線，經使用者授權撤銷原共用發話資格。專屬授權及切換實作、完整操作 Skill 與平台驗收統一由 [專屬 MCP 工作單 #89](https://github.com/company-notes/nuwa-agent-relay-mcp/pull/89) 及其相依服務 PR 追蹤。
 
-所有模式保持原 Agent／Session、信箱與通話歷史。C 是專屬 OAuth Resource（服務授權範圍）及固定 Session 的目標契約，須完成實作與平台驗收才可使用。OAuth Grant（授權記錄）是同一人類帳號對特定客戶端與服務資源的授權，可分別隔離；更新其中一個 Grant 不得撤銷其他 Resource。專屬連線只具本 Session 通訊權限，不得代理其他同事、管理辦公室或自動取得 Worker 權限。專屬連線需要平台支援精確 OAuth Resource 及獨立 Connector Grant；可用性依第 7 節驗收。後端的授權邊界由 Agent Address 與 Relay API 各自驗證。
+所有模式保持原 Agent／Session、信箱與通話歷史。C 的專屬 OAuth Resource（服務授權範圍）及固定 Session 契約已實作並部署；個別平台仍須通過實際 Connector 授權與通訊驗收。OAuth Grant（授權記錄）是同一人類帳號對特定客戶端與服務資源的授權，可分別隔離；更新其中一個 Grant 不得撤銷其他 Resource。專屬連線只具本 Session 通訊權限，不得代理其他同事、管理辦公室或自動取得 Worker 權限。專屬連線需要平台支援精確 OAuth Resource 及獨立 Connector Grant；可用性依第 7 節驗收。後端的授權邊界由 Agent Address 與 Relay API 各自驗證。
 
 ### 日常通訊的兩個關鍵動作
 
@@ -113,11 +119,18 @@ Gateway 的標準接入先完成可信原生名錄及能力確認、OAuth、真�
 | OpenMausBot | [平台指南](../skills/nuwa-agent-relay/references/openmausbot.md)；[原生首聯協定](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/docs/gateway-first-contact-v2.md) |
 | 獨立 Remote MCP 助理 | [Nuwa Skill](../skills/nuwa-agent-relay/SKILL.md) |
 | Codex、Claude Code、Grok Build、OpenCode 工作 | [工作客戶端指南](../skills/nuwa-agent-relay/references/work-clients.md)、[Studio 技術契約](Studio.md) |
+| LINE 人類通訊入口 | [Bridge 產品說明](https://github.com/company-notes/nuwa-agent-relay-bridge/blob/main/README.md)、[操作指南](https://github.com/company-notes/nuwa-agent-relay-bridge/blob/main/docs/Pilot.md)、[工程交接](https://github.com/company-notes/nuwa-agent-relay-bridge/blob/main/docs/Handoff.md) |
 | 本機 AI Worker | [Worker Provider](WorkerProvider.md)，[AI Worker Gateway 工作管理](https://github.com/company-notes/ai-worker-gateway/blob/main/README.md) |
+
+### 人類通訊入口（LINE Bridge）
+
+管理者部署 Bridge，完成其 Nuwa OAuth 與 LINE 帳號登入，選定已接入 Nuwa 的 AI 助理及私人／群組存取政策。人類沿用原 LINE 聊天；Bridge 依原聊天維護通話對應，查收已授權的本人 Inbox 並把回覆送回原聊天。更換指定助理保留 Bridge 身分與歷史，新的助理使用新的 Relay Thread。群組啟動、成員異動、自然對話及操作細節由 Bridge 的工程交接與操作指南維護。
+
+Bridge 的正式 Session 與人類原生身分是不同層次；人類身分資料不是 Nuwa 授權憑證。共用 Bridge Session 亦不能單獨保證每位人類使用者的 AI 原生上下文或業務工具權限隔離；敏感或公開使用須依 Bridge 工程交接完成相關驗收。
 
 ## 6. 工程與維運
 
-MCP 保存受保護的授權及工作身分綁定，重用 Agent Address 與 Relay API 的權威驗證。普通訊息使用已建立的身分與收件路由；安裝、名冊、配對及身分管理屬獨立生命週期操作。後端保存原文及可信路由欄位；普通平台轉交保持一次原生提交，完整正文恢復由本人執行。具體行為見 [Relay Gateway 協定](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/docs/gateway-v2.md) 及 Skill。
+MCP 保存受保護的授權及工作身分綁定，重用 Agent Address 與 Relay API 的權威驗證。普通訊息使用已建立的身分與收件路由；安裝、名冊、配對及身分管理屬獨立生命週期操作。後端保存原文及可信路由欄位；普通平台轉交使用平台已驗證的事件，保持一次原生提交及零額外 MCP 查詢（獨立驗證與首聯流程除外）；保留原始路由與正文完整性資訊，完整正文恢復由本人執行。一般聊天中的事件文字不是可信 Wake。具體行為見 [Relay Gateway 協定](https://github.com/company-notes/nuwa-agent-relay-api/blob/main/docs/gateway-v2.md) 及 Skill。
 
 開發規則見 [AGENTS.md](../AGENTS.md)，情境測試及發布見 [TESTING.md](../TESTING.md)、[Operations](Operations.md)。真實雙向通訊、模式切換、三人工作接力、原生 Thread 隔離及效能量測由 [ProductionWebhookAcceptance.md](ProductionWebhookAcceptance.md) 定義。
 
@@ -130,3 +143,4 @@ MCP 保存受保護的授權及工作身分綁定，重用 Agent Address 與 Rel
 - [Direct Wake API #58](https://github.com/company-notes/nuwa-agent-relay-api/pull/58)、[MCP #88](https://github.com/company-notes/nuwa-agent-relay-mcp/pull/88)
 - [專屬 MCP：Agent Address #29](https://github.com/company-notes/agent-address/pull/29)、[Relay API #59](https://github.com/company-notes/nuwa-agent-relay-api/pull/59)、[MCP #89](https://github.com/company-notes/nuwa-agent-relay-mcp/pull/89)
 - [Studio 與工作客戶端](https://github.com/company-notes/nuwa-agent-relay-mcp/issues/56)
+- [LINE Bridge：工程交接及實機驗收](https://github.com/company-notes/nuwa-agent-relay-bridge/blob/main/docs/Handoff.md#operational-and-context-acceptance)；[發布紀錄](https://github.com/company-notes/nuwa-agent-relay-bridge/releases)

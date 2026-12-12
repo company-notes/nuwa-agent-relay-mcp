@@ -8,7 +8,7 @@ from pathlib import Path
 
 import psutil
 
-from .NativeWorkIdentity import ClaudeHost
+from .NativeWorkIdentity import ClaudeHost, NativeWorkIdentity
 from .SessionPeer import PeerSubmissionUncertain, SessionPeer
 from .T3WorkRegistry import T3BindingError, T3WorkBinding, T3WorkTarget
 
@@ -57,7 +57,7 @@ class T3ThreadClient:
             raise T3BindingError("The registered T3 Thread could not be verified.") from error
 
     def send(self, target: str, message: str) -> dict:
-        if target != "claude:" + self.target.nativeID:
+        if target != self.target.identity.target:
             raise T3BindingError("Native submission does not match the registered T3 work.")
         if not message or len(message.encode("utf-8")) > SessionPeer.MAX_MESSAGE_BYTES:
             raise ValueError("Native session message exceeds the UTF-8 size limit.")
@@ -77,37 +77,47 @@ class T3ThreadClient:
 
 
 class T3WorkRegistration:
-    """Register only the application Thread supplied by the verified launching Claude host."""
+    """Register the application Thread supplied by the native work's trusted host context."""
 
     def __init__(self, registry, startService, clientFactory=T3ThreadClient):
         self.registry = registry
         self.startService = startService
         self.clientFactory = clientFactory
 
-    def prepare(self, identity) -> T3WorkTarget | None:
+    def _hostEnvironment(self, identity: NativeWorkIdentity, threadID: str):
         if identity.mode != "claude-code":
+            # T3 sets this per stdio MCP server; the shared Codex app-server has no per-work environment.
+            return os.environ
+
+        host = ClaudeHost.current(identity.nativeID)
+        environment = psutil.Process(host.pid).environ()
+        if environment.get("T3CODE_THREAD_ID") != threadID:
+            raise T3BindingError("The Claude host did not confirm this T3 Thread.")
+
+        return environment
+
+    def prepare(self, identity: NativeWorkIdentity) -> T3WorkTarget | None:
+        if identity.mode not in T3WorkTarget.SUPPORTED_MODES:
             return None
 
         bindings = self.registry.bindings()
         previous = bindings.get(identity.nativeID)
+        if previous and previous.identity != identity:
+            raise T3BindingError("The registered T3 work belongs to another native mode.")
 
         if "T3CODE_THREAD_ID" not in os.environ:
             if previous:
-                raise T3BindingError("The previously registered T3 Thread is not present in this Claude host.")
-
+                raise T3BindingError("The previously registered T3 Thread is not present in this native host.")
             return None
 
-        host = ClaudeHost.current(identity.nativeID)
-        environment = psutil.Process(host.pid).environ()
         threadID = os.environ["T3CODE_THREAD_ID"]
-        if environment.get("T3CODE_THREAD_ID") != threadID:
-            raise T3BindingError("The Claude host did not confirm this T3 Thread.")
+        environment = self._hostEnvironment(identity, threadID)
 
         executable = shutil.which("t3")
         if not executable:
             raise T3BindingError("Install the official T3 CLI before enabling durable T3 receiving.")
 
-        target = T3WorkTarget(identity.nativeID, threadID, str(Path(executable).absolute()),
+        target = T3WorkTarget(identity, threadID, str(Path(executable).absolute()),
                               environment.get("T3CODE_HOME"))
 
         if previous and previous.target.threadID != target.threadID:
@@ -124,6 +134,6 @@ class T3WorkRegistration:
         self.registry.register(T3WorkBinding(target, sessionID, origin))
         self.startService()
 
-    def release(self, identity) -> None:
-        if identity.mode == "claude-code":
-            self.registry.remove(identity.nativeID)
+    def release(self, identity: NativeWorkIdentity) -> None:
+        if identity.mode in T3WorkTarget.SUPPORTED_MODES:
+            self.registry.remove(identity)

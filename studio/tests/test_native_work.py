@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Empty, Queue
 from uuid import uuid4
@@ -17,11 +18,12 @@ from fastmcp import Client as MCPClient
 from mcp.types import Implementation
 
 from src.Config import LocalConfig
+from src.NativeWorkIdentity import NativeWorkIdentity
 from src.RemoteWorkClient import RemoteWorkClient
 from src.Server import StudioMCP
 from src.T3InboxService import T3InboxService
 from src.T3ThreadClient import T3ThreadClient, T3WorkRegistration
-from src.T3WorkRegistry import T3WorkRegistry
+from src.T3WorkRegistry import T3BindingError, T3WorkBinding, T3WorkRegistry, T3WorkTarget
 
 
 class WorkCredentials:
@@ -233,6 +235,7 @@ class TestNativeWork:
 
     def testTwoWorksReceiveAndReplyWithTheirOwnIdentityAndResume(self, tmp_path, monkeypatch):
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
+        monkeypatch.delenv("T3CODE_THREAD_ID", raising=False)
         service = WorkService()
         service.policy["mode"] = "unconfigured"
         opened = []
@@ -241,11 +244,14 @@ class TestNativeWork:
         remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
                                   httpx.MockTransport(service.handle), streamConnector=service.connect)
         config = LocalConfig()
+        registry = T3WorkRegistry(config)
+        registration = T3WorkRegistration(registry, lambda: pytest.fail("Standalone Codex must not start a T3 receiver"))
         threadA, threadB = str(uuid4()), str(uuid4())
 
         async def scenario():
             def server():
-                return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
+                return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
+                                 t3Registration=registration).createServer()
 
             codex = Implementation(name="codex-cli", version="0.172.0")
             async with MCPClient(server(), client_info=codex) as client:
@@ -318,6 +324,7 @@ class TestNativeWork:
                 assert service.pages[threadA] == idlePages, "An idle connection must not fetch the remote Inbox"
 
         asyncio.run(scenario())
+        assert not registry.path.exists(), "Standalone Codex must retain its original native receiving adapter"
 
 
     def testClaudeCodeWorkAddressUsesHostSessionAndResumes(self, tmp_path, monkeypatch):
@@ -372,13 +379,13 @@ class TestNativeWork:
         asyncio.run(scenario())
 
 
-    @pytest.mark.parametrize("mode, clientName", [("claude-code", "claude-code"), ("codex", "codex")])
+    @pytest.mark.parametrize("mode", ["claude-code", "codex"])
     @pytest.mark.parametrize("appThreadID", [
         "4f4c2c09-2140-4e56-8dfb-274281d12c5c",
         "mcp:launch:" + "0123456789abcdef" * 4,
     ], ids=["desktop-thread", "mcp-launched-thread"])
-    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID, mode, clientName):
-        """Regression: upgrading an existing T3 work must preserve its exact route after provider exit."""
+    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID, mode):
+        """Regression #118: the original T3 work must receive after its provider exits."""
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
         nativeID = str(uuid4())
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
@@ -424,7 +431,7 @@ class TestNativeWork:
         registration = T3WorkRegistration(registry, lambda: None, clientFactory)
 
         async def scenario():
-            host = Implementation(name=clientName, version="test")
+            host = Implementation(name=mode, version="test")
             metadata = {"threadId": nativeID} if mode == "codex" else {}
 
             def server():
@@ -506,6 +513,48 @@ class TestNativeWork:
             asyncio.run(scenario())
         finally:
             stopWorker(workerState[0])
+
+
+    def testInstalledClaudeRegistrationSurvivesCodexJoiningAndRelease(self, tmp_path, monkeypatch):
+        """An installed Claude route remains intact when a Codex work joins the shared service."""
+        monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
+        config = LocalConfig()
+        registry = T3WorkRegistry(config)
+        nativeID, appThreadID, sessionID = (str(uuid4()) for index in range(3))
+        origin = "https://mcp-test.example.com"
+        executable = str(tmp_path / "t3.exe")
+
+        # The released Claude-only registry had no mode field.
+        config.writePrivate(registry.path, {"bindings": [{
+            "target": {"native_id": nativeID, "thread_id": appThreadID,
+                       "executable": executable, "home": None},
+            "session_id": sessionID, "origin": origin,
+        }]})
+        original = registry.bindings()[nativeID]
+        assert original.identity == NativeWorkIdentity("claude-code", nativeID)
+        assert original.target.threadID == appThreadID
+        assert original.sessionID == sessionID
+
+        codex = NativeWorkIdentity("codex", str(uuid4()))
+        target = T3WorkTarget(codex, str(uuid4()), executable, None)
+        binding = T3WorkBinding(target, str(uuid4()), origin)
+        registry.register(binding)
+        expected = {nativeID: original, codex.nativeID: binding}
+        assert T3WorkRegistry(config).bindings() == expected
+
+        # A different provider must not take over or suspend the existing route.
+        conflicting = replace(original, target=replace(
+            original.target, identity=NativeWorkIdentity("codex", nativeID),
+        ))
+        with pytest.raises(T3BindingError, match="Existing T3 work route changed"):
+            registry.register(conflicting)
+        with pytest.raises(T3BindingError, match="another native mode"):
+            registry.remove(conflicting.identity)
+
+        assert T3WorkRegistry(config).bindings() == expected
+
+        registry.remove(codex)
+        assert T3WorkRegistry(config).bindings() == {nativeID: original}
 
 
     @pytest.mark.parametrize("mode, clientName", [

@@ -241,6 +241,7 @@ export class RemoteMCPScenario {
     // Both requests must present the old Runtime before either can acquire the new one.
     let arrived!: () => void;
     const bothReady = new Promise<void>(resolve => { arrived = resolve; });
+
     this.beforeRecovery = () => {
       if (this.recoveryCount === 2) {
         arrived();
@@ -462,7 +463,6 @@ export class RemoteMCPScenario {
               await this.beforeRecovery?.();
 
               const owner = this.activeLeases.get(sessionID);
-
               if (owner && owner === body.runtimeToken) {
                 return Response.json({ ok: true, data: {
                   session: { id: sessionID, canonical: this.canonical(sessionID) },

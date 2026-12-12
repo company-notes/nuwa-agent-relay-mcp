@@ -759,6 +759,7 @@ test('parallel office message and receipt reads share an expired Session recover
 
   try {
     await scenario.bind();
+
     const from = '小晴';
     const sent = await scenario.tool('sendToAgent', { from, to: '小安', message: 'Confirm delivery once.' });
     assert.equal(sent.result.isError, undefined);
@@ -809,10 +810,10 @@ test('an in-flight receipt cannot use a replacement binding for the same Session
   try {
     const selected = await scenario.tool('agentAddressSelectSession', { address: 'nuwa/reviewer-a/main' });
     assert.equal(selected.result.isError, undefined);
+
     const original = [...scenario.database.rows.values()][0];
     original.expiresAt = new Date(Date.now() - 60_000).toISOString();
     scenario.activeLeases.delete(SESSION_A);
-
     scenario.beforeRecovery = async () => {
       assert.equal((await scenario.bind()).status, 201);
     };

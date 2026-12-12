@@ -346,6 +346,7 @@ export class SessionBindings {
       this.tokenCipher.decrypt(row.encryptedRuntimeToken, key, row.sessionID),
       this.tokenCipher.decrypt(row.encryptedResumeToken, 'resume:' + key, row.sessionID),
     ]);
+
     let resumed: ResumeResponse;
     try {
       resumed = await client.resumeRuntime(

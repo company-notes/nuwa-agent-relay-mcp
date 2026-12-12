@@ -237,6 +237,19 @@ export class RemoteMCPScenario {
     return id.repeat(64);
   }
 
+  synchronizeRecoveryPair(): void {
+    // Both requests must present the old Runtime before either can acquire the new one.
+    let arrived!: () => void;
+    const bothReady = new Promise<void>(resolve => { arrived = resolve; });
+    this.beforeRecovery = () => {
+      if (this.recoveryCount === 2) {
+        arrived();
+      }
+
+      return bothReady;
+    };
+  }
+
   install(): void {
     globalThis.fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -618,10 +631,11 @@ export class RemoteMCPScenario {
         return Response.json({ ok: true, data: policy ?? { mode: 'unconfigured' } });
       }
 
-      return Response.json({ ok: true, data: {
-        id: MESSAGE_ID, threadId: THREAD_ID,
-        recentThreadMessages: [{ body: 'Previous context' }],
-      } }, {
+      const data = url.pathname.endsWith('/receipt')
+        ? { messageId: MESSAGE_ID, submissionStatus: 'sent', readBy: [] }
+        : { id: MESSAGE_ID, threadId: THREAD_ID, recentThreadMessages: [{ body: 'Previous context' }] };
+
+      return Response.json({ ok: true, data }, {
         status: init?.method === 'POST' ? 201 : 200,
         headers: {
           'x-nuwa-lease-expires-at': new Date(Date.now() + 15 * 60_000).toISOString(),

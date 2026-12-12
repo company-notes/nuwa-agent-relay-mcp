@@ -753,7 +753,7 @@ test('an outdated local lease record retains the same active Runtime after Relay
   }
 });
 
-test('parallel office message and receipt reads share an expired Session recovery (#121)', async () => {
+test('parallel office message and receipt reads share an expired Session recovery (#121)', { timeout: 5000 }, async () => {
   const scenario = new RemoteMCPScenario();
   scenario.install();
 
@@ -769,17 +769,7 @@ test('parallel office message and receipt reads share an expired Session recover
     row.expiresAt = new Date(Date.now() - 60_000).toISOString();
     scenario.activeLeases.delete(SESSION_A);
 
-    // Both requests must present the old Runtime before either can acquire the new one.
-    let arrived!: () => void;
-    const bothReady = new Promise<void>(resolve => { arrived = resolve; });
-    scenario.beforeRecovery = () => {
-      if (scenario.recoveryCount === 2) {
-        arrived();
-      }
-
-      return bothReady;
-    };
-
+    scenario.synchronizeRecoveryPair();
     const reads = await Promise.all([
       scenario.tool('relayMessage', { messageID, from }),
       scenario.tool('relayReceipt', { messageID, from }),
@@ -787,8 +777,12 @@ test('parallel office message and receipt reads share an expired Session recover
 
     for (const { result } of reads) {
       assert.equal(result.isError, undefined, result.content[0].text);
-      assert.equal(JSON.parse(result.content[0].text).id, messageID);
     }
+
+    assert.equal(JSON.parse(reads[0].result.content[0].text).id, messageID);
+    const receipt = JSON.parse(reads[1].result.content[0].text);
+    assert.equal(receipt.messageId, messageID);
+    assert.equal(receipt.submissionStatus, 'sent');
 
     const lookups = scenario.calls.slice(1);
     assert.deepEqual(lookups.map(call => call.url.pathname).sort(),

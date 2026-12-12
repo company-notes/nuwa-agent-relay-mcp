@@ -439,7 +439,7 @@ export class RemoteMCPScenario {
         if (leaseMatch) {
           const [, sessionID] = leaseMatch;
           const work = this.workSessions.get(sessionID);
-          const runtime = work ? 'runtime_' + crypto.randomUUID() :
+          const runtime = work || body?.runtimeToken ? 'runtime_' + crypto.randomUUID() :
             sessionID === SESSION_B ? RUNTIME_SECRET + '_b' : RUNTIME_SECRET;
 
           if (init?.method === 'PUT') {

@@ -246,6 +246,7 @@ class TestNativeWork:
         config = LocalConfig()
         registry = T3WorkRegistry(config)
         registration = T3WorkRegistration(registry, lambda: pytest.fail("Standalone Codex must not start a T3 receiver"))
+
         threadA, threadB = str(uuid4()), str(uuid4())
 
         async def scenario():
@@ -324,6 +325,7 @@ class TestNativeWork:
                 assert service.pages[threadA] == idlePages, "An idle connection must not fetch the remote Inbox"
 
         asyncio.run(scenario())
+
         assert not registry.path.exists(), "Standalone Codex must retain its original native receiving adapter"
 
 
@@ -389,9 +391,11 @@ class TestNativeWork:
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
         nativeID = str(uuid4())
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
+
         if mode == "claude-code":
             monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
             monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
+
             records = tmp_path / "claude" / "sessions"
             records.mkdir(parents=True)
             record = records / f"{os.getppid()}.json"
@@ -404,6 +408,7 @@ class TestNativeWork:
         config = LocalConfig()
 
         monkeypatch.setattr("psutil.Process.environ", lambda self: {"T3CODE_THREAD_ID": appThreadID})
+
         which = shutil.which
         monkeypatch.setattr("shutil.which", lambda name, *args, **kwargs: str(tmp_path / "t3.exe")
                             if name == "t3" else which(name, *args, **kwargs))
@@ -520,6 +525,7 @@ class TestNativeWork:
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
         config = LocalConfig()
         registry = T3WorkRegistry(config)
+
         nativeID, appThreadID, sessionID = (str(uuid4()) for index in range(3))
         origin = "https://mcp-test.example.com"
         executable = str(tmp_path / "t3.exe")
@@ -530,6 +536,7 @@ class TestNativeWork:
                        "executable": executable, "home": None},
             "session_id": sessionID, "origin": origin,
         }]})
+
         original = registry.bindings()[nativeID]
         assert original.identity == NativeWorkIdentity("claude-code", nativeID)
         assert original.target.threadID == appThreadID
@@ -539,6 +546,7 @@ class TestNativeWork:
         target = T3WorkTarget(codex, str(uuid4()), executable, None)
         binding = T3WorkBinding(target, str(uuid4()), origin)
         registry.register(binding)
+
         expected = {nativeID: original, codex.nativeID: binding}
         assert T3WorkRegistry(config).bindings() == expected
 
@@ -548,6 +556,7 @@ class TestNativeWork:
         ))
         with pytest.raises(T3BindingError, match="Existing T3 work route changed"):
             registry.register(conflicting)
+
         with pytest.raises(T3BindingError, match="another native mode"):
             registry.remove(conflicting.identity)
 

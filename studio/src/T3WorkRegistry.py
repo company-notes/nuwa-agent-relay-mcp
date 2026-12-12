@@ -27,6 +27,7 @@ class T3WorkTarget:
     def __post_init__(self):
         if self.identity.mode not in self.SUPPORTED_MODES:
             raise T3BindingError("Unsupported T3 native work mode.")
+
         # T3 uses namespaced IDs for MCP-launched Threads; the host CLI verifies the exact ID.
         if not isinstance(self.threadID, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}", self.threadID):
             raise T3BindingError("T3 did not provide a valid application Thread ID.")
@@ -116,6 +117,7 @@ class T3WorkRegistry:
 
     def register(self, binding: T3WorkBinding) -> None:
         nativeID = binding.identity.nativeID
+
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
             bindings = self._readBindings()
             previous = bindings.get(nativeID)
@@ -135,6 +137,7 @@ class T3WorkRegistry:
 
     def remove(self, identity: NativeWorkIdentity) -> None:
         nativeID = identity.nativeID
+
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
             bindings = self._readBindings()
             binding = bindings.get(nativeID)

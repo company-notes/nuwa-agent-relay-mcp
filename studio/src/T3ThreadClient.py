@@ -108,11 +108,11 @@ class T3WorkRegistration:
         if "T3CODE_THREAD_ID" not in os.environ:
             if previous:
                 raise T3BindingError("The previously registered T3 Thread is not present in this native host.")
-
             return None
 
         threadID = os.environ["T3CODE_THREAD_ID"]
         environment = self._hostEnvironment(identity, threadID)
+
         executable = shutil.which("t3")
         if not executable:
             raise T3BindingError("Install the official T3 CLI before enabling durable T3 receiving.")

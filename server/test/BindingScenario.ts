@@ -157,6 +157,7 @@ export class RemoteMCPScenario {
   readonly database = new MemoryBindingDatabase();
   readonly background = new TestBackgroundTasks();
   failNextSubmissionResponse = false;
+  beforeRecovery?: () => Promise<void>;
   readonly calls: Array<{ url: URL; method: string | undefined; headers: Headers; body: unknown }> = [];
   readonly activeLeases = new Map<string, string>();
   organizationSlug = 'nuwa';
@@ -445,6 +446,8 @@ export class RemoteMCPScenario {
           if (init?.method === 'PUT') {
             if (body?.runtimeToken) {
               this.recoveryCount += 1;
+              await this.beforeRecovery?.();
+
               const owner = this.activeLeases.get(sessionID);
 
               if (owner && owner === body.runtimeToken) {

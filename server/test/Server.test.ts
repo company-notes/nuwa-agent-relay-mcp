@@ -769,6 +769,17 @@ test('parallel office message and receipt reads share an expired Session recover
     row.expiresAt = new Date(Date.now() - 60_000).toISOString();
     scenario.activeLeases.delete(SESSION_A);
 
+    // Both requests must present the old Runtime before either can acquire the new one.
+    let arrived!: () => void;
+    const bothReady = new Promise<void>(resolve => { arrived = resolve; });
+    scenario.beforeRecovery = () => {
+      if (scenario.recoveryCount === 2) {
+        arrived();
+      }
+
+      return bothReady;
+    };
+
     const reads = await Promise.all([
       scenario.tool('relayMessage', { messageID, from }),
       scenario.tool('relayReceipt', { messageID, from }),
@@ -789,8 +800,38 @@ test('parallel office message and receipt reads share an expired Session recover
       assert.equal(url.searchParams.get('from'), from);
     }
 
+    assert.equal(scenario.recoveryCount, 2, 'Each request may attempt recovery only once.');
     assert.equal(scenario.activeLeases.size, 1);
     assert.equal(scenario.calls.length, 3, 'Neither lookup may replay the original send.');
+  } finally {
+    scenario.restore();
+  }
+});
+
+test('an in-flight receipt cannot use a replacement binding for the same Session (#121)', async () => {
+  const scenario = new RemoteMCPScenario();
+  scenario.install();
+
+  try {
+    const selected = await scenario.tool('agentAddressSelectSession', { address: 'nuwa/reviewer-a/main' });
+    assert.equal(selected.result.isError, undefined);
+    const original = [...scenario.database.rows.values()][0];
+    original.expiresAt = new Date(Date.now() - 60_000).toISOString();
+    scenario.activeLeases.delete(SESSION_A);
+
+    scenario.beforeRecovery = async () => {
+      assert.equal((await scenario.bind()).status, 201);
+    };
+
+    const receipt = await scenario.tool('relayReceipt', { messageID: MESSAGE_ID, from: '小晴' });
+    assert.equal(receipt.result.isError, true);
+    const failure = JSON.parse(receipt.result.content[0].text);
+    assert.equal(failure.status, 409);
+    assert.equal(failure.code, 'session_in_use');
+
+    assert.equal(scenario.calls.length, 0, 'The old request must not reach Relay under the new binding.');
+    assert.equal(scenario.activeLeases.get(SESSION_A), RUNTIME_SECRET);
+    assert.equal(scenario.releaseCount, 0);
   } finally {
     scenario.restore();
   }

@@ -17,13 +17,16 @@ class T3BindingError(RuntimeError):
 
 @dataclass(frozen=True)
 class T3WorkTarget:
-    nativeID: str
+    identity: NativeWorkIdentity
     threadID: str
     executable: str
     home: str | None
 
+    SUPPORTED_MODES = frozenset(("claude-code", "codex"))
+
     def __post_init__(self):
-        NativeWorkIdentity.canonicalID(self.nativeID)
+        if self.identity.mode not in self.SUPPORTED_MODES:
+            raise T3BindingError("Unsupported T3 native work mode.")
         # T3 uses namespaced IDs for MCP-launched Threads; the host CLI verifies the exact ID.
         if not isinstance(self.threadID, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}", self.threadID):
             raise T3BindingError("T3 did not provide a valid application Thread ID.")
@@ -46,17 +49,21 @@ class T3WorkBinding:
     @classmethod
     def fromJSON(cls, value: dict):
         target = value["target"]
-        return cls(T3WorkTarget(target["native_id"], target["thread_id"], target["executable"], target["home"]),
+        # Released Claude-only registries have no mode field.
+        identity = NativeWorkIdentity(target.get("mode", "claude-code"), target["native_id"])
+
+        return cls(T3WorkTarget(identity, target["thread_id"], target["executable"], target["home"]),
                    value["session_id"], value["origin"])
 
     def toJSON(self) -> dict:
-        return {"target": {"native_id": self.target.nativeID, "thread_id": self.target.threadID,
+        return {"target": {"mode": self.identity.mode, "native_id": self.identity.nativeID,
+                           "thread_id": self.target.threadID,
                            "executable": self.target.executable, "home": self.target.home},
                 "session_id": self.sessionID, "origin": self.origin}
 
     @property
     def identity(self):
-        return NativeWorkIdentity("claude-code", self.target.nativeID)
+        return self.target.identity
 
 
 class T3WorkRegistry:
@@ -92,7 +99,7 @@ class T3WorkRegistry:
             if self.config.remoteMCPOrigin(binding.origin) != binding.origin:
                 raise T3BindingError("Invalid native T3 MCP origin.")
 
-            nativeID = binding.target.nativeID
+            nativeID = binding.identity.nativeID
             if nativeID in bindings:
                 raise T3BindingError("Duplicate native T3 binding.")
 
@@ -108,12 +115,13 @@ class T3WorkRegistry:
         self.config.writePrivate(self.path, {"bindings": [binding.toJSON() for binding in bindings.values()]})
 
     def register(self, binding: T3WorkBinding) -> None:
-        nativeID = binding.target.nativeID
+        nativeID = binding.identity.nativeID
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
             bindings = self._readBindings()
             previous = bindings.get(nativeID)
 
-            if previous and (previous.target.threadID != binding.target.threadID or
+            if previous and (previous.identity != binding.identity or
+                             previous.target.threadID != binding.target.threadID or
                              previous.sessionID != binding.sessionID or previous.origin != binding.origin):
                 raise T3BindingError("Existing T3 work route changed. Explicitly suspend it before selecting another.")
 
@@ -125,18 +133,25 @@ class T3WorkRegistry:
                 bindings[nativeID] = binding
                 self._save(bindings)
 
-    def remove(self, nativeID: str) -> None:
+    def remove(self, identity: NativeWorkIdentity) -> None:
+        nativeID = identity.nativeID
         with self._bindingLock(nativeID), self._lock("native-t3-registry.lock"):
             bindings = self._readBindings()
-            if bindings.pop(nativeID, None) is not None:
-                self._save(bindings)
+            binding = bindings.get(nativeID)
+            if binding is None:
+                return
+            if binding.identity != identity:
+                raise T3BindingError("The registered T3 work belongs to another native mode.")
+
+            del bindings[nativeID]
+            self._save(bindings)
 
     def verify(self, binding: T3WorkBinding) -> None:
-        if self.bindings().get(binding.target.nativeID) != binding:
+        if self.bindings().get(binding.identity.nativeID) != binding:
             raise T3BindingError("T3 work receiving is no longer registered.")
 
     @contextmanager
     def guard(self, binding: T3WorkBinding):
-        with self._bindingLock(binding.target.nativeID):
+        with self._bindingLock(binding.identity.nativeID):
             self.verify(binding)
             yield

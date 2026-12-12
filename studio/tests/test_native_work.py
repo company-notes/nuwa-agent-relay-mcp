@@ -372,22 +372,23 @@ class TestNativeWork:
         asyncio.run(scenario())
 
 
+    @pytest.mark.parametrize("mode, clientName", [("claude-code", "claude-code"), ("codex", "codex")])
     @pytest.mark.parametrize("appThreadID", [
         "4f4c2c09-2140-4e56-8dfb-274281d12c5c",
         "mcp:launch:" + "0123456789abcdef" * 4,
     ], ids=["desktop-thread", "mcp-launched-thread"])
-    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID):
+    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID, mode, clientName):
         """Regression: upgrading an existing T3 work must preserve its exact route after provider exit."""
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
-        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
         nativeID = str(uuid4())
-        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
-
-        records = tmp_path / "claude" / "sessions"
-        records.mkdir(parents=True)
-        record = records / f"{os.getppid()}.json"
-        record.write_text(json.dumps({"pid": os.getppid(), "sessionId": nativeID}), encoding="utf-8")
+        if mode == "claude-code":
+            monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+            monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
+            records = tmp_path / "claude" / "sessions"
+            records.mkdir(parents=True)
+            record = records / f"{os.getppid()}.json"
+            record.write_text(json.dumps({"pid": os.getppid(), "sessionId": nativeID}), encoding="utf-8")
 
         service = WorkService()
         peer = NativeQueue()
@@ -423,34 +424,31 @@ class TestNativeWork:
         registration = T3WorkRegistration(registry, lambda: None, clientFactory)
 
         async def scenario():
-            claude = Implementation(name="claude-code", version="2.1.332")
+            host = Implementation(name=clientName, version="test")
+            metadata = {"threadId": nativeID} if mode == "codex" else {}
 
             def server():
                 return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
                                  t3Registration=registration).createServer()
 
             legacy = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
-            async with MCPClient(legacy, client_info=claude) as client:
+            async with MCPClient(legacy, client_info=host) as client:
                 result = await client.call_tool("agentAddressStartWork", {
                     "sessionName": "pomodoro-focus-tool", "sessionDisplayName": "Pomodoro",
-                })
+                }, meta=metadata)
                 original = json.loads(result.content[0].text)
-                assert original["canonical"] == "nuwa/claude-code/pomodoro-focus-tool"
+                assert original["canonical"] == f"nuwa/{mode}/pomodoro-focus-tool"
                 assert original["created"] is True
 
             assert not registry.path.exists(), "The existing work predates durable T3 registration"
 
-            async with MCPClient(server(), client_info=claude) as client:
-                result = await client.call_tool("agentAddressStartWork", {}, raise_on_error=False)
+            async with MCPClient(server(), client_info=host) as client:
+                result = await client.call_tool("agentAddressStartWork", {}, meta=metadata, raise_on_error=False)
                 assert not result.is_error, f"Upgraded T3 work must resume with its original Thread ID: {result.content}"
                 started = json.loads(result.content[0].text)
                 assert started["canonical"] == original["canonical"]
                 assert started["sessionID"] == original["sessionID"]
                 assert started["created"] is False
-
-                binding = T3WorkRegistry(config).bindings()[nativeID]
-                assert binding.target.threadID == appThreadID, "The exact T3 Thread ID must survive persistence"
-                assert binding.sessionID == original["sessionID"]
 
             # T3 released the provider and the stdio MCP without a work suspension.
             # No foreground client is available to call agentAddressStartWork again.
@@ -463,6 +461,9 @@ class TestNativeWork:
             assert message["id"] in peer.snapshot()[0][1]
             assert message["threadId"] in peer.snapshot()[0][1]
 
+            binding = T3WorkRegistry(config).bindings()[nativeID]
+            assert binding.target.threadID == appThreadID, "The exact T3 Thread ID must survive persistence"
+            assert binding.sessionID == original["sessionID"]
             assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
 
             # The independent service also survives its own shutdown and catches up from disk.
@@ -480,18 +481,18 @@ class TestNativeWork:
             assert len(peer.snapshot()) == 2, "A service restart must not replay a submitted message"
 
             # A newly started native MCP can reply under the same identity, without StartWork.
-            async with MCPClient(server(), client_info=claude) as resumed:
-                status = await resumed.call_tool("agentAddressGetStatus", {})
+            async with MCPClient(server(), client_info=host) as resumed:
+                status = await resumed.call_tool("agentAddressGetStatus", {}, meta=metadata)
                 assert json.loads(status.content[0].text)["session"]["sessionID"] == started["sessionID"]
 
                 reply = await resumed.call_tool("relayReplyThread", {
                     "threadID": offline["threadId"], "messageID": offline["id"], "body": "Received.",
-                })
+                }, meta=metadata)
                 assert not reply.is_error
                 assert service.replies[-1][0] == nativeID
                 assert service.replies[-1][1]["threadID"] == offline["threadId"]
 
-                released = await resumed.call_tool("agentAddressReleaseWork", {})
+                released = await resumed.call_tool("agentAddressReleaseWork", {}, meta=metadata)
                 assert not released.is_error
                 assert not registry.bindings()
 

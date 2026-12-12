@@ -171,7 +171,24 @@ class WorkerNotificationFlow:
 
     def _tool(self, name, arguments):
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
-        return result.get("structuredContent") or json.loads(result["content"][0]["text"])
+
+        # Model a client that consumes only the first text block. Never use
+        # structuredContent or later blocks to recover missing response fields.
+        first = result["content"][0]
+        assert first["type"] == "text", f"{name}: first content block must be text"
+        data = json.loads(first["text"])
+        assert isinstance(data, dict), f"{name}: first text must contain a JSON object"
+
+        structured = result.get("structuredContent")
+        if name in {"work_start", "work_continue", "worker_notification_status", "worker_attachment_prepare"}:
+            assert isinstance(structured, dict), f"{name}: structured result must be present for comparison"
+
+        if structured is not None:
+            assert isinstance(structured, dict), f"{name}: structured result must be a JSON object"
+            for key, value in structured.items():
+                assert key in data and data[key] == value, f"{name}: first text differs for {key}"
+
+        return data
 
     def _exchange(self, name, arguments):
         pending = self.executor.submit(self.service.exchange, self.service.route())

@@ -115,3 +115,16 @@ Ask coworker A to send a distinct message to coworker B, and let A finish after 
 ## Recovery and safety
 
 A submitted message is asynchronous; a successful send alone does not prove recipient delivery. Inspect actual delivery before retrying an uncertain native submission. Refresh the roster after an enrollment error before assuming all registrations failed. Keep the existing Gateway address and Wake when updating an installed office. Use the actual tool schema and receipt from GrokBot. Never derive a canonical address from a display name.
+
+## Optional address-specific MCP connection
+
+Use the core Skill's dedicated-resource procedure only if the platform can
+restrict the dedicated connector to the intended coworker. An account-level
+connector that other Bots can use does not prove Bot isolation, even with
+a separate OAuth grant pinned to one Session. In that case, keep the working
+shared office connection and its registered coworker identities. Use a direct
+Wake with shared speaking only where the platform supports the verified
+receiver procedure. For a team or service-account setup, verify actual
+per-Bot connector access and separate exact-resource OAuth authorization
+before enabling independent speaking; a team plan alone is not evidence
+of isolation.

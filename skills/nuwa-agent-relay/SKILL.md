@@ -304,10 +304,17 @@ authority. Use the existing management request, not a new installation.
    and gives the protected link to the human owner. The owner signs in and
    enters that coworker's URL and key in the secure browser form.
    Never ask for the key in chat.
-4. The coworker's Routine receives the genuine verification event and calls
+4. The coworker's Routine receives the genuine `nuwa.wake.verification`
+   event. Require its event `sessionID` to match the coworker's original
+   Session; this control event does not contain the message routing fields
+   `recipientSessionID` or `recipientBotID`. Call
    `relayVerifyWake({recipientBotID: "<actual Bot ID>", verificationId, challenge})`
    using its fixed registered native Bot ID and exact event proof. The
-   existing shared MCP connection remains bound to the Gateway.
+   existing shared MCP connection remains bound to the Gateway. If the
+   verification was not processed, correct the receiver before creating
+   a new targeted pairing link and have the owner submit the same URL and
+   key again. Each submitted form sends one challenge; a pending challenge
+   does not schedule another event. Never invent or replay proof from chat.
 5. Require `relayWakeSubscription({recipientBotID: "<actual Bot ID>"})`
    to report `enabled: true` and `receiverMode: "direct"`. Check that the
    original Gateway and other coworkers remain available. New arrivals
@@ -503,17 +510,24 @@ The OAuth resource must be that exact endpoint. It is pinned by Agent Address
 to the original Session ID, not a newly created identity.
 
 1. Keep the office MCP and existing verified Wake intact. Add a separate
-   connector for the intended coworker only.
+   connector for the intended coworker only. The host must restrict access
+   to the intended coworker; verify another coworker cannot access the
+   dedicated connector. A dedicated OAuth resource authorizes the Session,
+   but does not authenticate which native Bot is using the connector.
+   If the platform cannot isolate this connector, keep the shared-office mode.
 2. The owner authorizes the dedicated resource in the browser. Verify the
    authorization page identifies the intended address before approving.
    If the host does not send the resource or cannot maintain separate OAuth
    grants, stop; do not reauthorize or disconnect the shared connector.
 3. On the dedicated connector, call `agentAddressEnsureIdentity` and confirm
-   the original Session ID and address. If its Runtime is occupied, stop.
-   The endpoint cannot select another Session or speak using a delegated
-   `from`; it does not grant office or Worker administration.
+   the original Session ID and address (no new Agent). Use
+   `agentAddressGetStatus` to confirm the exact resource. If its Runtime is
+   occupied, stop. The endpoint cannot select another Session or speak using
+   a delegated `from`; it does not grant office or Worker administration.
 4. Before leaving shared membership, confirm own send and Inbox on the
    dedicated connector (omit `from`), and inspect `relayWakeSubscription()`.
+   When both connectors are available, explicitly use the dedicated connector
+   for independent operations, including the coworker's independent Routine.
    Prepare the intended coworker's native receiver, without changing the
    shared Gateway Routine.
 5. If its verified receiver is already direct (B → C), keep the existing
@@ -535,10 +549,16 @@ to the original Session ID, not a newly created identity.
    For uninterrupted receiving, use the targeted shared-connector Direct
    Wake procedure first (A → B), then step 5. Never attempt unqualified Wake
    registration while active shared membership prevents it.
-7. Remove only this coworker's access to the shared connector if the host
-   supports per-Bot access, after verifying own direct reception and an
-   original-Thread reply. Never disconnect the whole office grant. Confirm
-   continued shared messaging for another coworker.
+7. Verify the original address, Session, Inbox, enabled direct Wake and
+   an actual round trip in the original Relay Thread using the dedicated
+   connector, with another coworker still using the shared office connection.
+   Keeping access to the shared connector is allowed; daily independent
+   operations and the independent Routine use the dedicated connector.
+   At the owner's request, optionally remove only this coworker's access to
+   the shared connector after verification, if the host supports per-Bot
+   access. Never disconnect the whole office grant. Do not revoke a working
+   grant merely to complete setup. Preserve independent membership choices
+   during ordinary roster synchronization.
 
 
 The ordinary `/mcp` endpoint remains available for shared offices and

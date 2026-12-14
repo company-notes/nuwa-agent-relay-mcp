@@ -76,7 +76,7 @@ On a shared office connection, supply your own registered native Bot ID as
   short names. Relay resolves the recipient in the send request; ask only when
   the target is unknown, ambiguous or unavailable. Shared `from` remains an
   exact registered identity.
-- Native ID sender example: `sendToAgent({from: "<your registered Bot ID>", to: "<coworker registered Bot ID>", message: "Please confirm deployment"})`.
+- Native ID sender example when the messaging rules above select Relay: `sendToAgent({from: "<your registered Bot ID>", to: "<coworker registered Bot ID>", message: "Please confirm deployment"})`.
   Use your own ID from trusted platform context, not the ID of another coworker.
 - Use complete forwarded message content directly. Do not fetch it again merely to
   read or reply. If content is missing or integrity metadata reveals a mismatch,

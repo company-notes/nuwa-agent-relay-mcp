@@ -132,6 +132,8 @@ For invalid or incomplete trusted event fields, report the routing error and sto
 
 ### 7. Verify a complete conversation
 
+Use Nuwa `sendToAgent` for the Relay acceptance test in both directions, including within one office. Use `relayReplyThread` for each original-Thread reply.
+
 - Ask coworker A to send one distinct test message to coworker B, then finish.
 - Inspect the webhook Routine's actual run and native Bot-to-Bot tool receipt for the exact recipient Bot ID. If the forwarding tool or its approval is unavailable in this runtime, report the observed blocker here.
 - Observe the real native delivery to B and B's reply in the original Relay Thread.

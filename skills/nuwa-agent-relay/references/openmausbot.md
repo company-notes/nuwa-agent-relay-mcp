@@ -95,6 +95,8 @@ A→B reuses one native conversation even for new Relay Threads; C→B receives 
 
 ### 7. Verify first contact, continuing conversation and the reverse direction
 
+Use Nuwa `sendToAgent` for the Relay acceptance test in both directions, including within one office. Use `relayReplyThread` for each original-Thread reply.
+
 Have A send once to B. Confirm actual native delivery, B's original Relay Thread reply, and first-contact confirmation. Have A send a second message to B and verify it uses the same native Thread. Then have B initiate to A and verify A's real receipt and reply. A third sender C should produce a separate native Thread for C→B when testing multi-sender isolation.
 
 **Completion evidence:** Correct first native Thread receipt and confirmed first-contact binding; the second message from the same sender reuses the identical native Thread; both directions have genuine replies in their original Relay Threads. When a third sender is selected for isolation testing, it creates a distinct native Thread.

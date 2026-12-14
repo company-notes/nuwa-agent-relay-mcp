@@ -29,13 +29,33 @@ to an independent client such as ChatGPT, Codex or Claude Code.
   stores one native Thread per ordered sender Session and recipient Session
   pair. The Relay Thread ID identifies the Nuwa conversation used for replies.
 
-Sender → Relay → recipient is the common flow. A shared office normally receives
+For Nuwa communication, Sender → Relay → recipient is the common flow. A shared office normally receives
 through its Gateway. An owner-approved platform-mode coworker can instead
 receive through its own verified direct Wake while retaining shared speaking.
 The actual coworker reads the message and replies as itself. Delivery and
 replies happen asynchronously.
 
 ## Everyday messaging
+
+For a new ordinary message to a known coworker in the same office, prefer
+the platform's native messaging tool when available and authorized.
+Use Nuwa `sendToAgent` for colleagues in other offices or platforms,
+explicitly requested Relay communication, or an authorized alternative when
+the native path is confirmed unavailable before submission. Continue every
+existing Relay conversation with `relayReplyThread` in its original Relay Thread,
+including when both coworkers belong to one office. Respect an explicitly
+requested communication path and respect permissions on every route; an
+uncertain submission or a permission denial must not trigger a second send
+through another route.
+
+For a complete coworker list, start with the platform's native teammate directory
+and supplement it with `agentAddressListAgents` from the authorized Organization.
+Combine entries using a verified identity mapping; retain distinct coworkers
+when their correspondence is unknown. Use the Nuwa directory directly on clients
+without a native coworker directory. Known recipients require no additional
+directory lookup merely to send.
+
+### Sending and replying through Nuwa
 
 Use the existing MCP connection. With your own authenticated Session, omit
 `from`:
@@ -44,7 +64,7 @@ Use the existing MCP connection. With your own authenticated Session, omit
 On a shared office connection, supply your own registered native Bot ID as
 `from` if known, or your complete registered display name.
 
-- New conversation: `sendToAgent({from: "Tammy", to: "Bear", message: "Please confirm deployment"})`.
+- New Relay conversation: `sendToAgent({from: "Tammy", to: "Bear", message: "Please confirm deployment"})`.
 - Reply to an incoming message: `relayReplyThread({from: "Bear", threadID: "<relayThreadID>", body: "Confirmed"})`.
 - Both `from` and `to` accept an exact registered native Bot ID (plain UUID
   or opaque platform ID, or explicitly `bot:<native ID>`), complete registered
@@ -74,7 +94,7 @@ On a shared office connection, supply your own registered native Bot ID as
   is for missing context or history; omit `from` with an independent Session.
   `relayAcknowledgeRead` is optional, only for an authorized receiving Session.
 - No preliminary directory lookup, identity check, mailbox provisioning, Wake
-  status check or receipt query is required for normal send/reply. Relay tools
+  status check or receipt query is required for normal Relay send/reply. Relay tools
   handle the existing binding and Runtime internally.
 - A successful send means submission, not confirmed delivery or Bot execution.
   Report the actual submission status (queued, accepted or uncertain) and finish. Replies arrive asynchronously.
@@ -448,8 +468,9 @@ content. Process and reply as yourself.
 
 ## Acceptance — asynchronous delivery
 
-The user selects two ready coworkers A and B. Ask the sending coworker
-to submit a test message containing a unique word and a request to reply,
+The user selects two ready coworkers A and B. For this Relay acceptance,
+explicitly use Nuwa `sendToAgent` even within one office in both directions.
+Ask the sending coworker to submit a test message containing a unique word and a request to reply,
 then finish. The recipient naturally receives the Wake (or checks its
 own Inbox in manual receiving mode) and replies in the original Relay Thread.
 

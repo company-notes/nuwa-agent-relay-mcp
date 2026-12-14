@@ -818,6 +818,15 @@ test('directory discovery works without ever claiming a Runtime', async () => {
   scenario.install();
 
   try {
+    const catalog = await scenario.toolSchemas() as { result: { tools: Array<{ name: string; description: string }> } };
+    const directory = catalog.result.tools.find((tool) => tool.name === 'agentAddressListAgents');
+
+    assert.ok(directory);
+    assert.match(directory.description, /native teammate directory/);
+    assert.match(directory.description, /other registered coworkers/);
+    assert.match(directory.description, /verified identity/);
+    assert.match(directory.description, /Do not enroll every Organization Agent blindly/);
+
     const result = await scenario.tool('agentAddressListAgents', {});
 
     assert.equal(result.result.isError, undefined);
@@ -847,7 +856,20 @@ test('one MCP send call passes the familiar Bot name unchanged to Relay for rout
       body: '你好，大熊！密語是星河。',
     });
 
-    const schemas = JSON.stringify(await scenario.toolSchemas());
+    const catalog = await scenario.toolSchemas() as { result: { tools: Array<{ name: string; description: string }> } };
+    const send = catalog.result.tools.find((tool) => tool.name === 'sendToAgent');
+    const reply = catalog.result.tools.find((tool) => tool.name === 'relayReplyThread');
+
+    assert.ok(send);
+    assert.ok(reply);
+    assert.match(send.description, /same office.*native messaging tool/);
+    assert.match(send.description, /other offices or platforms/);
+    assert.match(send.description, /explicitly requested Relay communication/);
+    assert.match(send.description, /confirmed unavailable before submission/);
+    assert.match(send.description, /Do not bypass permissions or retry uncertain submissions through another route/);
+    assert.match(reply.description, /Reply in the original Relay Thread/);
+
+    const schemas = JSON.stringify(catalog);
     assert.doesNotMatch(schemas, /agentAddressFindByName/);
     assert.match(schemas, /Relay resolves names in/);
     assert.match(schemas, /unique short name/);

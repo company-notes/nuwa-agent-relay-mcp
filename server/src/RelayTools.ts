@@ -106,7 +106,11 @@ export class RelayTools extends MCPToolSet {
 
     this.register('sendToAgent',
       'Send to a ' + RelayTools.RECIPIENT + ', creating a new Relay Thread. ' +
-      'Prefer a known native Bot ID from the trusted platform directory, not a group/channel ID. ' +
+      'For a new ordinary message within the same office, prefer the authorized native messaging tool. ' +
+      'Use this Nuwa tool for other offices or platforms, explicitly requested Relay communication (including tests), ' +
+      'or an authorized alternative when the native path is confirmed unavailable before submission. ' +
+      'Do not bypass permissions or retry uncertain submissions through another route. ' +
+      'When using Relay, prefer a known native Bot ID from the trusted platform directory, not a group/channel ID. ' +
       'Relay resolves names in this SAME request, preferring exact registered names before unique short names. ' +
       'Native Bot IDs and aliases also work. No extra MCP lookup is needed. Ask only if the target is ambiguous or unavailable. ' +
       'Use relayReplyThread to continue an existing Thread; submission is not delivery. ' +

@@ -14,6 +14,24 @@ Connect the AI coworkers in one GrokBot office to Nuwa so that they can send and
 
 Read the [core Skill](https://mcp.agent-relay.company-notes.com/skills/nuwa-agent-relay/SKILL.md) for shared OAuth, Wake and messaging rules. Complete the following stages in order. At each stage, inspect the actual tool response and report its completion evidence. Reuse verified settings when updating an existing office.
 
+## Everyday coworker messaging
+
+Teammates is GrokBot's native coworker directory for the current office.
+Follow the [core messaging rules](https://mcp.agent-relay.company-notes.com/skills/nuwa-agent-relay/SKILL.md#everyday-messaging):
+use native Send to Agent for ordinary messages to known local Teammates,
+and Nuwa for cross-office communication or an explicitly requested Relay
+conversation. Preserve the original Relay Thread for Relay replies.
+For the complete coworker list, supplement Teammates with the Nuwa directory.
+
+A background Routine uses native Send to Agent when that tool is available.
+For an authorized ordinary messaging task in a restricted Routine, use
+WakeParent once when the handoff and the parent's native messaging access
+have been verified for that task. The parent owns the actual native submission;
+a successful handoff alone is not a successful send. If the native path is
+confirmed unavailable before submission, the core rules govern an authorized
+Relay alternative. The separate incoming Wake dispatch in stage 6 retains its
+fixed authenticated event and native forwarding procedure.
+
 ## Installation — seven verified stages
 
 ### 1. Choose a Gateway and inspect platform capabilities
@@ -107,6 +125,8 @@ Normal message dispatch performs **zero additional Nuwa MCP queries**; no histor
 **Completion evidence:** Native send receipt (or trusted parent handoff followed by one native send), correct target Bot ID and preserved Relay Thread reply context.
 
 ### 7. Test two-way conversation
+
+Use Nuwa `sendToAgent` for the Relay acceptance test in both directions, including within one office. Use `relayReplyThread` for each original-Thread reply.
 
 Ask coworker A to send a distinct message to coworker B, and let A finish after submitting. Observe B's real native receipt and B's reply in the original Relay Thread. Then have B start a new conversation to A and observe A's reply.
 

@@ -753,6 +753,85 @@ test('an outdated local lease record retains the same active Runtime after Relay
   }
 });
 
+test('parallel office message and receipt reads share an expired Session recovery (#121)', { timeout: 5000 }, async () => {
+  const scenario = new RemoteMCPScenario();
+  scenario.install();
+
+  try {
+    await scenario.bind();
+
+    const from = '小晴';
+    const sent = await scenario.tool('sendToAgent', { from, to: '小安', message: 'Confirm delivery once.' });
+    assert.equal(sent.result.isError, undefined);
+    const messageID = JSON.parse(sent.result.content[0].text).id;
+    assert.equal(messageID, MESSAGE_ID);
+
+    const row = [...scenario.database.rows.values()][0];
+    row.expiresAt = new Date(Date.now() - 60_000).toISOString();
+    scenario.activeLeases.delete(SESSION_A);
+
+    scenario.synchronizeRecoveryPair();
+    const reads = await Promise.all([
+      scenario.tool('relayMessage', { messageID, from }),
+      scenario.tool('relayReceipt', { messageID, from }),
+    ]);
+
+    for (const { result } of reads) {
+      assert.equal(result.isError, undefined, result.content[0].text);
+    }
+
+    assert.equal(JSON.parse(reads[0].result.content[0].text).id, messageID);
+    const receipt = JSON.parse(reads[1].result.content[0].text);
+    assert.equal(receipt.messageId, messageID);
+    assert.equal(receipt.submissionStatus, 'sent');
+
+    const lookups = scenario.calls.slice(1);
+    assert.deepEqual(lookups.map(call => call.url.pathname).sort(),
+      ['/v2/messages/' + messageID, '/v2/messages/' + messageID + '/receipt']);
+
+    for (const { method, url } of lookups) {
+      assert.equal(method, 'GET');
+      assert.equal(url.searchParams.get('session_id'), SESSION_A);
+      assert.equal(url.searchParams.get('from'), from);
+    }
+
+    assert.equal(scenario.recoveryCount, 2, 'Each request may attempt recovery only once.');
+    assert.equal(scenario.activeLeases.size, 1);
+    assert.equal(scenario.calls.length, 3, 'Neither lookup may replay the original send.');
+  } finally {
+    scenario.restore();
+  }
+});
+
+test('an in-flight receipt cannot use a replacement binding for the same Session (#121)', async () => {
+  const scenario = new RemoteMCPScenario();
+  scenario.install();
+
+  try {
+    const selected = await scenario.tool('agentAddressSelectSession', { address: 'nuwa/reviewer-a/main' });
+    assert.equal(selected.result.isError, undefined);
+
+    const original = [...scenario.database.rows.values()][0];
+    original.expiresAt = new Date(Date.now() - 60_000).toISOString();
+    scenario.activeLeases.delete(SESSION_A);
+    scenario.beforeRecovery = async () => {
+      assert.equal((await scenario.bind()).status, 201);
+    };
+
+    const receipt = await scenario.tool('relayReceipt', { messageID: MESSAGE_ID, from: '小晴' });
+    assert.equal(receipt.result.isError, true);
+    const failure = JSON.parse(receipt.result.content[0].text);
+    assert.equal(failure.status, 409);
+    assert.equal(failure.code, 'session_in_use');
+
+    assert.equal(scenario.calls.length, 0, 'The old request must not reach Relay under the new binding.');
+    assert.equal(scenario.activeLeases.get(SESSION_A), RUNTIME_SECRET);
+    assert.equal(scenario.releaseCount, 0);
+  } finally {
+    scenario.restore();
+  }
+});
+
 test('expired local binding cannot replace a different active Runtime', async () => {
   const scenario = new RemoteMCPScenario();
   scenario.install();

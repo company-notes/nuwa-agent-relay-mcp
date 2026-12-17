@@ -313,6 +313,29 @@ export class SessionBindings {
     }
   }
 
+  private async concurrentRecovery(key: string, previous: BindingRow): Promise<BindingRow | null> {
+    // Address can reject the stale Runtime before the winning request commits to D1.
+    // Only observe this binding. Never retry the lease acquisition or the Relay operation.
+    for (const delay of [0, 100, 250, 500]) {
+      if (delay) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+
+      const current = await this.row(key);
+      if (!current || current.organizationID !== previous.organizationID ||
+          current.sessionID !== previous.sessionID ||
+          current.encryptedResumeToken !== previous.encryptedResumeToken) {
+        return null;
+      }
+
+      if (current.encryptedRuntimeToken !== previous.encryptedRuntimeToken) {
+        return Date.parse(current.expiresAt) > Date.now() ? current : null;
+      }
+    }
+
+    return null;
+  }
+
   private async recoverExpired(
     client: AddressAPIClient, key: string, row: BindingRow,
     organizationSlug: string,
@@ -323,9 +346,24 @@ export class SessionBindings {
       this.tokenCipher.decrypt(row.encryptedRuntimeToken, key, row.sessionID),
       this.tokenCipher.decrypt(row.encryptedResumeToken, 'resume:' + key, row.sessionID),
     ]);
-    const resumed = await client.resumeRuntime(
-      row.sessionID, resumeToken, SessionBindings.RUNTIME_LABEL, runtimeToken,
-    ) as ResumeResponse;
+
+    let resumed: ResumeResponse;
+    try {
+      resumed = await client.resumeRuntime(
+        row.sessionID, resumeToken, SessionBindings.RUNTIME_LABEL, runtimeToken,
+      ) as ResumeResponse;
+    } catch (error) {
+      if (!(error instanceof APIError) || error.status !== 409 || error.code !== 'session_in_use') {
+        throw error;
+      }
+
+      const recovered = await this.concurrentRecovery(key, row);
+      if (!recovered) {
+        throw error;
+      }
+
+      return recovered;
+    }
 
     if (resumed.renewed) {
       SessionBindings.checkLease(resumed, row.sessionID, organizationSlug);

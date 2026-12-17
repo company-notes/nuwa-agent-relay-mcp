@@ -157,6 +157,7 @@ export class RemoteMCPScenario {
   readonly database = new MemoryBindingDatabase();
   readonly background = new TestBackgroundTasks();
   failNextSubmissionResponse = false;
+  beforeRecovery?: () => Promise<void>;
   readonly calls: Array<{ url: URL; method: string | undefined; headers: Headers; body: unknown }> = [];
   readonly activeLeases = new Map<string, string>();
   organizationSlug = 'nuwa';
@@ -234,6 +235,20 @@ export class RemoteMCPScenario {
       token.startsWith('oauth-target') ? 'd' : 'a';
 
     return id.repeat(64);
+  }
+
+  synchronizeRecoveryPair(): void {
+    // Both requests must present the old Runtime before either can acquire the new one.
+    let arrived!: () => void;
+    const bothReady = new Promise<void>(resolve => { arrived = resolve; });
+
+    this.beforeRecovery = () => {
+      if (this.recoveryCount === 2) {
+        arrived();
+      }
+
+      return bothReady;
+    };
   }
 
   install(): void {
@@ -439,14 +454,15 @@ export class RemoteMCPScenario {
         if (leaseMatch) {
           const [, sessionID] = leaseMatch;
           const work = this.workSessions.get(sessionID);
-          const runtime = work ? 'runtime_' + crypto.randomUUID() :
+          const runtime = work || body?.runtimeToken ? 'runtime_' + crypto.randomUUID() :
             sessionID === SESSION_B ? RUNTIME_SECRET + '_b' : RUNTIME_SECRET;
 
           if (init?.method === 'PUT') {
             if (body?.runtimeToken) {
               this.recoveryCount += 1;
-              const owner = this.activeLeases.get(sessionID);
+              await this.beforeRecovery?.();
 
+              const owner = this.activeLeases.get(sessionID);
               if (owner && owner === body.runtimeToken) {
                 return Response.json({ ok: true, data: {
                   session: { id: sessionID, canonical: this.canonical(sessionID) },
@@ -615,10 +631,11 @@ export class RemoteMCPScenario {
         return Response.json({ ok: true, data: policy ?? { mode: 'unconfigured' } });
       }
 
-      return Response.json({ ok: true, data: {
-        id: MESSAGE_ID, threadId: THREAD_ID,
-        recentThreadMessages: [{ body: 'Previous context' }],
-      } }, {
+      const data = url.pathname.endsWith('/receipt')
+        ? { messageId: MESSAGE_ID, submissionStatus: 'sent', readBy: [] }
+        : { id: MESSAGE_ID, threadId: THREAD_ID, recentThreadMessages: [{ body: 'Previous context' }] };
+
+      return Response.json({ ok: true, data }, {
         status: init?.method === 'POST' ? 201 : 200,
         headers: {
           'x-nuwa-lease-expires-at': new Date(Date.now() + 15 * 60_000).toISOString(),

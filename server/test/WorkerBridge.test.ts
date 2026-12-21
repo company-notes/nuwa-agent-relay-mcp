@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import { MESSAGE_ID, RemoteMCPScenario, RUNTIME_SECRET, SESSION_A, THREAD_ID } from './BindingScenario';
 import { WorkerChannelScenario } from './WorkerChannelScenario';
@@ -22,6 +22,15 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
     return { name, description: 'Local ' + name,
       inputSchema: { type: 'object', properties, ...(identityRequired ? { required: ['assistantIdentity'] } : {}) } };
   });
+
+  static async paired(context: TestContext): Promise<WorkerDeviceScenario> {
+    const scenario = new WorkerDeviceScenario();
+    context.after(() => scenario.close());
+
+    await scenario.pair();
+
+    return scenario;
+  }
 
   private studio(operation: string, body: Record<string, unknown> = {}, token = 'oauth-b') {
     return this.base.application.handle(new Request('https://mcp.agent-relay.company-notes.com/worker-bridge/' + operation, {
@@ -231,6 +240,53 @@ class WorkerDeviceScenario extends WorkerChannelScenario {
       ['Build a travel planner.', 'Add expense splitting.']);
   }
 
+  async verifySubscriptionRace() {
+    let call: ReturnType<RemoteMCPScenario['tool']> | undefined;
+    this.beforeNextSubscription(() => {
+      const arrived = this.waitForNextCall();
+      call = this.base.tool('work_list', {});
+
+      return arrived;
+    });
+
+    await this.respond(this.studio('poll', { tools: this.tools }));
+
+    assert.ok(call, 'The assistant must have called before the subscription opened.');
+    assert.equal((await call).result.isError, undefined, 'Work during subscription must not wait for another poll.');
+  }
+
+  async verifyIdleTimeout(context: TestContext) {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+
+    const idle = this.hibernateWhenIdle();
+    const poll = this.studio('poll', { tools: this.tools });
+    await idle;
+
+    context.mock.timers.tick(20_000);
+    assert.deepEqual(await (await poll).json(), { request: null }, 'An idle Studio must be free to poll again.');
+    context.mock.timers.reset();
+
+    assert.deepEqual(await this.call('work_list', {}), { jobs: [] });
+  }
+
+  async verifyIdleDelivery() {
+    const idle = this.hibernateWhenIdle();
+    const poll = this.studio('poll', { tools: this.tools });
+
+    try {
+      await idle;
+      assert.equal((await this.studio('poll', { tools: [] })).status, 409,
+        'Another poll must not replace the sleeping Studio.');
+
+      const [call] = await Promise.all([this.base.tool('work_list', {}), this.respond(poll)]);
+      assert.deepEqual(JSON.parse(call.result.content[0].text), { jobs: [] },
+        'The first call after hibernation must reach the original Studio.');
+    } finally {
+      await this.studio('revoke');
+      await poll;
+    }
+  }
+
   async verifyRevocation() {
     const poll = this.studio('poll', { tools: this.tools });
     await this.waitForOnline();
@@ -264,6 +320,24 @@ test('a paired remote assistant discovers, starts and continues a local job', as
   } finally {
     scenario.close();
   }
+});
+
+test('a paired Studio receives work queued during subscription', async (context) => {
+  const scenario = await WorkerDeviceScenario.paired(context);
+
+  await scenario.verifySubscriptionRace();
+});
+
+test('Studio renews an empty poll after hibernation', { timeout: 5000 }, async (context) => {
+  const scenario = await WorkerDeviceScenario.paired(context);
+
+  await scenario.verifyIdleTimeout(context);
+});
+
+test('an idle Studio releases the DO and receives work after hibernation', { timeout: 5000 }, async (context) => {
+  const scenario = await WorkerDeviceScenario.paired(context);
+
+  await scenario.verifyIdleDelivery();
 });
 
 test('a paired assistant can read status and messages of a job in parallel', async () => {

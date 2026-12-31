@@ -2,13 +2,17 @@
 
 import json
 import os
+import select
 import subprocess
 import webbrowser
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 from threading import Event, Thread
+from urllib.parse import urlencode
 from uuid import uuid4
 
 import httpx
@@ -387,6 +391,23 @@ class PairingBrowser:
     def submit(self, fields, origin=None):
         return self.client.post(self.url, data=fields, headers={"Origin": origin or self.origin})
 
+    def submitSlowly(self, fields, origin):
+        """Send the form after its headers, as a browser may; return the early answer and the final status."""
+        body = urlencode(fields).encode("ascii")
+        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+
+        with closing(connection):
+            connection.putrequest("POST", self.page.path)
+            connection.putheader("Origin", origin)
+            connection.putheader("Content-Type", "application/x-www-form-urlencoded")
+            connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders()
+            answeredEarly = bool(select.select([connection.sock], [], [], 0.5)[0])
+
+            connection.send(body)
+
+            return answeredEarly, connection.getresponse().status
+
 
 def test_owner_authorizes_through_local_page_and_worker_restarts_without_a_terminal(tmp_path, monkeypatch):
     monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
@@ -406,6 +427,13 @@ def test_owner_authorizes_through_local_page_and_worker_restarts_without_a_termi
 
             denied = browser.submit({"code": remote.CODE, "consent": "yes"}, "https://untrusted.invalid")
             assert denied.status_code == 403
+
+            # Regression #120: answering before the form arrives makes Windows abort the connection.
+            answeredEarly, status = browser.submitSlowly({"code": remote.CODE, "consent": "yes"},
+                                                         "https://untrusted.invalid")
+            assert not answeredEarly, "The page must receive the whole form before it rejects the origin."
+            assert status == 403
+
             assert browser.submit({"code": remote.CODE}).status_code == 200
             assert not LocalConfig.workerBridgePath().exists()
             assert startup.started == 0

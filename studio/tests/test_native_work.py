@@ -263,6 +263,7 @@ class T3Installation:
 
         if version != self.serverVersion:
             self.refusals += 1
+
             return subprocess.CompletedProcess(arguments, 1, "", self.REFUSAL)
 
         return self.boundary.run(arguments, **kwargs)
@@ -580,9 +581,11 @@ class TestNativeWork:
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
         nativeID, appThreadID = str(uuid4()), str(uuid4())
         peer = NativeQueue()
+
         t3 = T3Installation(tmp_path, appThreadID, peer)
         t3.updateDesktop("0.1.15")
         t3.startServer("0.1.15")
+
         monkeypatch.setenv("T3CODE_HOME", str(t3.home))
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
 
@@ -610,6 +613,7 @@ class TestNativeWork:
         async def receive(body, count):
             message = service.receive(nativeID, body)
             await self.waitUntil(lambda: len(peer.snapshot()) == count)
+
             target, submission = peer.snapshot()[-1]
             assert target == "t3:" + appThreadID
             assert message["id"] in submission

@@ -34,6 +34,7 @@ class T3ThreadClient:
             # T3 output can contain local paths and message text; only its error name is safe to report.
             errorName = cls.ERROR_NAME.search(result.stderr)
             reason = errorName.group() if errorName else "unspecified error"
+
             logger.warning("T3 CLI refused the operation (exit=%s, reason=%s)", result.returncode, reason)
             raise T3BindingError(f"T3 CLI did not confirm the operation ({reason}).")
 
@@ -63,6 +64,7 @@ class T3ThreadClient:
         try:
             executable = self.command.resolve()
             result = self._result(self._invoke(executable, "show", "--messages", "0"))
+
             thread = result.get("thread")
             if (not isinstance(thread, dict) or thread.get("threadId") != self.target.threadID or
                     thread.get("archived") is not False):

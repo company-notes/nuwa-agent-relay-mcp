@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Empty, Queue
 from uuid import uuid4
@@ -17,11 +18,12 @@ from fastmcp import Client as MCPClient
 from mcp.types import Implementation
 
 from src.Config import LocalConfig
+from src.NativeWorkIdentity import NativeWorkIdentity
 from src.RemoteWorkClient import RemoteWorkClient
 from src.Server import StudioMCP
 from src.T3InboxService import T3InboxService
 from src.T3ThreadClient import T3ThreadClient, T3WorkRegistration
-from src.T3WorkRegistry import T3WorkRegistry
+from src.T3WorkRegistry import T3BindingError, T3WorkBinding, T3WorkRegistry, T3WorkTarget
 
 
 class WorkCredentials:
@@ -233,6 +235,7 @@ class TestNativeWork:
 
     def testTwoWorksReceiveAndReplyWithTheirOwnIdentityAndResume(self, tmp_path, monkeypatch):
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
+        monkeypatch.delenv("T3CODE_THREAD_ID", raising=False)
         service = WorkService()
         service.policy["mode"] = "unconfigured"
         opened = []
@@ -241,11 +244,15 @@ class TestNativeWork:
         remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
                                   httpx.MockTransport(service.handle), streamConnector=service.connect)
         config = LocalConfig()
+        registry = T3WorkRegistry(config)
+        registration = T3WorkRegistration(registry, lambda: pytest.fail("Standalone Codex must not start a T3 receiver"))
+
         threadA, threadB = str(uuid4()), str(uuid4())
 
         async def scenario():
             def server():
-                return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
+                return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
+                                 t3Registration=registration).createServer()
 
             codex = Implementation(name="codex-cli", version="0.172.0")
             async with MCPClient(server(), client_info=codex) as client:
@@ -319,6 +326,8 @@ class TestNativeWork:
 
         asyncio.run(scenario())
 
+        assert not registry.path.exists(), "Standalone Codex must retain its original native receiving adapter"
+
 
     def testClaudeCodeWorkAddressUsesHostSessionAndResumes(self, tmp_path, monkeypatch):
         """An installed Claude Code work can initialize its own address and resume it."""
@@ -372,22 +381,25 @@ class TestNativeWork:
         asyncio.run(scenario())
 
 
+    @pytest.mark.parametrize("mode", ["claude-code", "codex"])
     @pytest.mark.parametrize("appThreadID", [
         "4f4c2c09-2140-4e56-8dfb-274281d12c5c",
         "mcp:launch:" + "0123456789abcdef" * 4,
     ], ids=["desktop-thread", "mcp-launched-thread"])
-    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID):
-        """Regression: upgrading an existing T3 work must preserve its exact route after provider exit."""
+    def testT3WorkReceivesAfterProviderIdleRelease(self, tmp_path, monkeypatch, appThreadID, mode):
+        """Regression #118: the original T3 work must receive after its provider exits."""
         monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
-        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
         nativeID = str(uuid4())
-        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
         monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
 
-        records = tmp_path / "claude" / "sessions"
-        records.mkdir(parents=True)
-        record = records / f"{os.getppid()}.json"
-        record.write_text(json.dumps({"pid": os.getppid(), "sessionId": nativeID}), encoding="utf-8")
+        if mode == "claude-code":
+            monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+            monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", nativeID)
+
+            records = tmp_path / "claude" / "sessions"
+            records.mkdir(parents=True)
+            record = records / f"{os.getppid()}.json"
+            record.write_text(json.dumps({"pid": os.getppid(), "sessionId": nativeID}), encoding="utf-8")
 
         service = WorkService()
         peer = NativeQueue()
@@ -396,6 +408,7 @@ class TestNativeWork:
         config = LocalConfig()
 
         monkeypatch.setattr("psutil.Process.environ", lambda self: {"T3CODE_THREAD_ID": appThreadID})
+
         which = shutil.which
         monkeypatch.setattr("shutil.which", lambda name, *args, **kwargs: str(tmp_path / "t3.exe")
                             if name == "t3" else which(name, *args, **kwargs))
@@ -423,34 +436,31 @@ class TestNativeWork:
         registration = T3WorkRegistration(registry, lambda: None, clientFactory)
 
         async def scenario():
-            claude = Implementation(name="claude-code", version="2.1.332")
+            host = Implementation(name=mode, version="test")
+            metadata = {"threadId": nativeID} if mode == "codex" else {}
 
             def server():
                 return StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05,
                                  t3Registration=registration).createServer()
 
             legacy = StudioMCP(config, workClient=remote, peer=peer, reconnectDelay=0.05).createServer()
-            async with MCPClient(legacy, client_info=claude) as client:
+            async with MCPClient(legacy, client_info=host) as client:
                 result = await client.call_tool("agentAddressStartWork", {
                     "sessionName": "pomodoro-focus-tool", "sessionDisplayName": "Pomodoro",
-                })
+                }, meta=metadata)
                 original = json.loads(result.content[0].text)
-                assert original["canonical"] == "nuwa/claude-code/pomodoro-focus-tool"
+                assert original["canonical"] == f"nuwa/{mode}/pomodoro-focus-tool"
                 assert original["created"] is True
 
             assert not registry.path.exists(), "The existing work predates durable T3 registration"
 
-            async with MCPClient(server(), client_info=claude) as client:
-                result = await client.call_tool("agentAddressStartWork", {}, raise_on_error=False)
+            async with MCPClient(server(), client_info=host) as client:
+                result = await client.call_tool("agentAddressStartWork", {}, meta=metadata, raise_on_error=False)
                 assert not result.is_error, f"Upgraded T3 work must resume with its original Thread ID: {result.content}"
                 started = json.loads(result.content[0].text)
                 assert started["canonical"] == original["canonical"]
                 assert started["sessionID"] == original["sessionID"]
                 assert started["created"] is False
-
-                binding = T3WorkRegistry(config).bindings()[nativeID]
-                assert binding.target.threadID == appThreadID, "The exact T3 Thread ID must survive persistence"
-                assert binding.sessionID == original["sessionID"]
 
             # T3 released the provider and the stdio MCP without a work suspension.
             # No foreground client is available to call agentAddressStartWork again.
@@ -463,6 +473,9 @@ class TestNativeWork:
             assert message["id"] in peer.snapshot()[0][1]
             assert message["threadId"] in peer.snapshot()[0][1]
 
+            binding = T3WorkRegistry(config).bindings()[nativeID]
+            assert binding.target.threadID == appThreadID, "The exact T3 Thread ID must survive persistence"
+            assert binding.sessionID == original["sessionID"]
             assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
 
             # The independent service also survives its own shutdown and catches up from disk.
@@ -480,18 +493,18 @@ class TestNativeWork:
             assert len(peer.snapshot()) == 2, "A service restart must not replay a submitted message"
 
             # A newly started native MCP can reply under the same identity, without StartWork.
-            async with MCPClient(server(), client_info=claude) as resumed:
-                status = await resumed.call_tool("agentAddressGetStatus", {})
+            async with MCPClient(server(), client_info=host) as resumed:
+                status = await resumed.call_tool("agentAddressGetStatus", {}, meta=metadata)
                 assert json.loads(status.content[0].text)["session"]["sessionID"] == started["sessionID"]
 
                 reply = await resumed.call_tool("relayReplyThread", {
                     "threadID": offline["threadId"], "messageID": offline["id"], "body": "Received.",
-                })
+                }, meta=metadata)
                 assert not reply.is_error
                 assert service.replies[-1][0] == nativeID
                 assert service.replies[-1][1]["threadID"] == offline["threadId"]
 
-                released = await resumed.call_tool("agentAddressReleaseWork", {})
+                released = await resumed.call_tool("agentAddressReleaseWork", {}, meta=metadata)
                 assert not released.is_error
                 assert not registry.bindings()
 
@@ -505,6 +518,52 @@ class TestNativeWork:
             asyncio.run(scenario())
         finally:
             stopWorker(workerState[0])
+
+
+    def testInstalledClaudeRegistrationSurvivesCodexJoiningAndRelease(self, tmp_path, monkeypatch):
+        """An installed Claude route remains intact when a Codex work joins the shared service."""
+        monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path))
+        config = LocalConfig()
+        registry = T3WorkRegistry(config)
+
+        nativeID, appThreadID, sessionID = (str(uuid4()) for index in range(3))
+        origin = "https://mcp-test.example.com"
+        executable = str(tmp_path / "t3.exe")
+
+        # The released Claude-only registry had no mode field.
+        config.writePrivate(registry.path, {"bindings": [{
+            "target": {"native_id": nativeID, "thread_id": appThreadID,
+                       "executable": executable, "home": None},
+            "session_id": sessionID, "origin": origin,
+        }]})
+
+        original = registry.bindings()[nativeID]
+        assert original.identity == NativeWorkIdentity("claude-code", nativeID)
+        assert original.target.threadID == appThreadID
+        assert original.sessionID == sessionID
+
+        codex = NativeWorkIdentity("codex", str(uuid4()))
+        target = T3WorkTarget(codex, str(uuid4()), executable, None)
+        binding = T3WorkBinding(target, str(uuid4()), origin)
+        registry.register(binding)
+
+        expected = {nativeID: original, codex.nativeID: binding}
+        assert T3WorkRegistry(config).bindings() == expected
+
+        # A different provider must not take over or suspend the existing route.
+        conflicting = replace(original, target=replace(
+            original.target, identity=NativeWorkIdentity("codex", nativeID),
+        ))
+        with pytest.raises(T3BindingError, match="Existing T3 work route changed"):
+            registry.register(conflicting)
+
+        with pytest.raises(T3BindingError, match="another native mode"):
+            registry.remove(conflicting.identity)
+
+        assert T3WorkRegistry(config).bindings() == expected
+
+        registry.remove(codex)
+        assert T3WorkRegistry(config).bindings() == {nativeID: original}
 
 
     @pytest.mark.parametrize("mode, clientName", [

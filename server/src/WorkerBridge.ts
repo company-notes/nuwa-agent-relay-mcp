@@ -1,3 +1,4 @@
+import { WorkerPoll } from './WorkerPoll';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { AddressAPIClient, APIError } from './APIClients';
 import type { WorkerBridgeNamespace } from './Env';
@@ -68,9 +69,12 @@ export class WorkerBridge {
       throw new APIError(413, 'worker_request_too_large', 'Worker exchange exceeds the supported size.');
     }
 
-    return channel.fetch(new Request('https://worker-channel.internal/' + operation, {
+    const response = await channel.fetch(new Request('https://worker-channel.internal/' + operation, {
       method: 'POST', body: payload,
     }));
+    const ticket = response.headers.get(WorkerPoll.header);
+
+    return operation === 'poll' && ticket ? WorkerPoll.receive(channel, ticket) : response;
   }
 
   private async remote(operation: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {

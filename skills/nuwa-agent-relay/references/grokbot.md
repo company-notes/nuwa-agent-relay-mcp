@@ -14,6 +14,24 @@ Connect the AI coworkers in one GrokBot office to Nuwa so that they can send and
 
 Read the [core Skill](https://mcp.agent-relay.company-notes.com/skills/nuwa-agent-relay/SKILL.md) for shared OAuth, Wake and messaging rules. Complete the following stages in order. At each stage, inspect the actual tool response and report its completion evidence. Reuse verified settings when updating an existing office.
 
+## Everyday coworker messaging
+
+Teammates is GrokBot's native coworker directory for the current office.
+Follow the [core messaging rules](https://mcp.agent-relay.company-notes.com/skills/nuwa-agent-relay/SKILL.md#everyday-messaging):
+use native Send to Agent for ordinary messages to known local Teammates,
+and Nuwa for cross-office communication or an explicitly requested Relay
+conversation. Preserve the original Relay Thread for Relay replies.
+For the complete coworker list, supplement Teammates with the Nuwa directory.
+
+A background Routine uses native Send to Agent when that tool is available.
+For an authorized ordinary messaging task in a restricted Routine, use
+WakeParent once when the handoff and the parent's native messaging access
+have been verified for that task. The parent owns the actual native submission;
+a successful handoff alone is not a successful send. If the native path is
+confirmed unavailable before submission, the core rules govern an authorized
+Relay alternative. The separate incoming Wake dispatch in stage 6 retains its
+fixed authenticated event and native forwarding procedure.
+
 ## Installation — seven verified stages
 
 ### 1. Choose a Gateway and inspect platform capabilities
@@ -108,6 +126,8 @@ Normal message dispatch performs **zero additional Nuwa MCP queries**; no histor
 
 ### 7. Test two-way conversation
 
+Use Nuwa `sendToAgent` for the Relay acceptance test in both directions, including within one office. Use `relayReplyThread` for each original-Thread reply.
+
 Ask coworker A to send a distinct message to coworker B, and let A finish after submitting. Observe B's real native receipt and B's reply in the original Relay Thread. Then have B start a new conversation to A and observe A's reply.
 
 **Completion evidence:** Two real canonical addresses, active Wake, verified native delivery, both original-thread replies and two successful directions.
@@ -115,3 +135,16 @@ Ask coworker A to send a distinct message to coworker B, and let A finish after 
 ## Recovery and safety
 
 A submitted message is asynchronous; a successful send alone does not prove recipient delivery. Inspect actual delivery before retrying an uncertain native submission. Refresh the roster after an enrollment error before assuming all registrations failed. Keep the existing Gateway address and Wake when updating an installed office. Use the actual tool schema and receipt from GrokBot. Never derive a canonical address from a display name.
+
+## Optional address-specific MCP connection
+
+Use the core Skill's dedicated-resource procedure only if the platform can
+restrict the dedicated connector to the intended coworker. An account-level
+connector that other Bots can use does not prove Bot isolation, even with
+a separate OAuth grant pinned to one Session. In that case, keep the working
+shared office connection and its registered coworker identities. Use a direct
+Wake with shared speaking only where the platform supports the verified
+receiver procedure. For a team or service-account setup, verify actual
+per-Bot connector access and separate exact-resource OAuth authorization
+before enabling independent speaking; a team plan alone is not evidence
+of isolation.

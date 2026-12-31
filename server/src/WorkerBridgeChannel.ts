@@ -1,3 +1,4 @@
+import { WorkerPoll, type PollState, type PollSocket } from './WorkerPoll';
 import { Logger } from './Logger';
 import { WorkerBridgeProtocol as Protocol, type WorkerPrincipal, type WorkerRequest, type WorkerTool } from './WorkerBridgeProtocol';
 import { WorkerRequestQueue } from './WorkerRequestQueue';
@@ -11,17 +12,19 @@ interface ChannelStorage extends AttachmentTransaction {
   transaction<T>(operation: (storage: AttachmentTransaction) => Promise<T>): Promise<T>;
 }
 
-type WaitingStudio = { finish: (response: Response) => void; timer: ReturnType<typeof setTimeout> };
+type Presence = { catalog: WorkerTool[]; lastSeen: number; ticket: string };
+
+export interface ChannelState extends PollState {
+  storage: ChannelStorage;
+}
 
 /** One isolated OAuth grant's device binding and live, non-replayed request channel. */
 export class WorkerBridgeChannel {
   private static readonly logger = Logger.forModule('worker.bridge');
-  private catalog: WorkerTool[] = [];
-  private lastSeen = 0;
-  private waiting?: WaitingStudio;
+  private presence?: Presence;
   private readonly requests = new WorkerRequestQueue(() => this.markOffline());
 
-  constructor(private readonly state: { storage: ChannelStorage }) {}
+  constructor(private readonly state: ChannelState) {}
 
   private static response(data: unknown, status = 200): Response {
     return Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
@@ -84,13 +87,19 @@ export class WorkerBridgeChannel {
     });
   }
 
+  private get catalog(): WorkerTool[] {
+    return this.presence?.catalog ?? [];
+  }
+
   private markOffline(): void {
-    this.lastSeen = 0;
-    this.catalog = [];
+    this.presence = undefined;
+    void this.state.storage.delete('presence').catch((error: unknown) => {
+      WorkerBridgeChannel.logger.exception('presence_cleanup_failed', error);
+    });
   }
 
   private online(): boolean {
-    return this.requests.isExecuting || Date.now() - this.lastSeen < 30_000;
+    return this.requests.isExecuting || (this.presence !== undefined && Date.now() - this.presence.lastSeen < 30_000);
   }
 
   private dispatch(): Response {
@@ -99,26 +108,56 @@ export class WorkerBridgeChannel {
     return WorkerBridgeChannel.response({ request });
   }
 
-  private poll(body: Record<string, unknown>): Promise<Response> | Response {
-    if (this.waiting || this.requests.isExecuting) {
+  private waiting(): PollSocket | undefined {
+    return this.state.getWebSockets().find((socket) => socket.readyState === WebSocket.OPEN);
+  }
+
+  private conflict(): Response | undefined {
+    if (this.waiting() || this.requests.isExecuting) {
       return WorkerBridgeChannel.failure('Another Studio exchange is active.', 409);
     }
 
-    this.catalog = Protocol.catalog(body.tools);
-    this.lastSeen = Date.now();
+    return undefined;
+  }
+
+  protected openPoll(): Response {
+    return WorkerPoll.open(this.state);
+  }
+
+  private async poll(body: Record<string, unknown>): Promise<Response> {
+    const conflict = this.conflict();
+    if (conflict) {
+      return conflict;
+    }
+
+    const ticket = crypto.randomUUID();
+    const presence = { ticket, catalog: Protocol.catalog(body.tools), lastSeen: Date.now() };
+    await this.state.storage.put('presence', presence);
+    this.presence = presence;
 
     if (this.requests.hasActive) {
       return this.dispatch();
     }
 
-    return new Promise<Response>((finish) => {
-      const timer = setTimeout(() => {
-        this.waiting = undefined;
-        finish(WorkerBridgeChannel.response({ request: null }));
-      }, 20_000);
+    return new Response(null, { status: 204, headers: { [WorkerPoll.header]: ticket } });
+  }
 
-      this.waiting = { finish, timer };
-    });
+  private resume(request: Request, subscribe: boolean): Response {
+    if (!this.presence || request.headers.get(WorkerPoll.header) !== this.presence.ticket || !this.online()) {
+      return WorkerBridgeChannel.failure('Studio poll expired or was superseded.', 409);
+    }
+
+    const conflict = this.conflict();
+    if (conflict) {
+      return conflict;
+    }
+
+    // Work can arrive between publishing the catalog and opening the socket.
+    if (subscribe && !this.requests.hasActive) {
+      return this.openPoll();
+    }
+
+    return this.dispatch();
   }
 
   private enqueue(name: string, args: Record<string, unknown>): Promise<Response> | Response {
@@ -132,13 +171,7 @@ export class WorkerBridgeChannel {
 
     const request: WorkerRequest = { requestID: crypto.randomUUID(), name, arguments: args };
     const outcome = this.requests.enqueue(request);
-
-    if (this.waiting) {
-      const studio = this.waiting;
-      this.waiting = undefined;
-      clearTimeout(studio.timer);
-      studio.finish(this.dispatch());
-    }
+    this.waiting()?.close(WorkerPoll.ready);
 
     return outcome.then((value) => 'error' in value
       ? WorkerBridgeChannel.failure(value.error, value.status)
@@ -261,7 +294,10 @@ export class WorkerBridgeChannel {
       return WorkerBridgeChannel.failure('Invalid Worker tool result.', 400);
     }
 
-    this.lastSeen = Date.now();
+    if (this.presence) {
+      this.presence.lastSeen = Date.now();
+    }
+
     this.requests.complete(body.result);
 
     return WorkerBridgeChannel.response({ accepted: true });
@@ -281,6 +317,7 @@ export class WorkerBridgeChannel {
       }
 
       await storage.delete('binding');
+      await storage.delete('presence');
       await storage.delete(WorkerAttachmentUploads.storageKey);
 
       return true;
@@ -290,27 +327,28 @@ export class WorkerBridgeChannel {
       return WorkerBridgeChannel.failure('Worker device is not paired with this authorization.', 403);
     }
 
-    if (this.waiting) {
-      clearTimeout(this.waiting.timer);
-      this.waiting.finish(WorkerBridgeChannel.failure('Device authorization revoked.', 403));
-      this.waiting = undefined;
-    }
-
+    this.waiting()?.close(WorkerPoll.revoked);
     this.requests.revoke();
-    this.markOffline();
+    this.presence = undefined;
 
     return WorkerBridgeChannel.response({ revoked: true });
   }
 
   async fetch(request: Request): Promise<Response> {
     try {
-      if (new URL(request.url).pathname === '/attachment') {
+      const operation = new URL(request.url).pathname;
+      this.presence ??= await this.state.storage.get<Presence>('presence');
+
+      if (operation === '/wait' || operation === '/claim') {
+        return this.resume(request, operation === '/wait');
+      }
+
+      if (operation === '/attachment') {
         return await this.upload(request);
       }
 
       const body = await request.json() as Record<string, unknown>;
       const principal = body.principal as WorkerPrincipal;
-      const operation = new URL(request.url).pathname;
 
       if (operation === '/prepare') {
         return await this.prepare(principal);
@@ -341,7 +379,7 @@ export class WorkerBridgeChannel {
       }
 
       switch (operation) {
-        case '/poll': return this.poll(body);
+        case '/poll': return await this.poll(body);
         case '/call': return await this.call(body, principal, binding);
         case '/result': return this.result(body);
         default: return WorkerBridgeChannel.failure('Unknown Worker channel operation.', 404);

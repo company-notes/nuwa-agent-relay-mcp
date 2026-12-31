@@ -66,7 +66,10 @@ export class AddressTools extends MCPToolSet {
       () => this.getStatus());
 
     this.register('agentAddressListAgents',
-      'List registered Agents in the authorized Organization. During office-wide Gateway ' +
+      'List registered Agents in the authorized Organization. For a complete coworker list, start with the native teammate directory if available, ' +
+      'then supplement it with other registered coworkers from this list. Merge only by verified identity. ' +
+      'Clients without a native directory use this list directly. Known recipients need no preliminary directory lookup to send. ' +
+      'During office-wide Gateway ' +
       'setup, this helps discover candidates, but does not identify their provider, local Bot ID, ' +
       'Wake subscription or permission to route. Do not enroll every Organization Agent blindly.',
       {},

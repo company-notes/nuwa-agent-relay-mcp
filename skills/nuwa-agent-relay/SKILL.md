@@ -29,13 +29,33 @@ to an independent client such as ChatGPT, Codex or Claude Code.
   stores one native Thread per ordered sender Session and recipient Session
   pair. The Relay Thread ID identifies the Nuwa conversation used for replies.
 
-Sender → Relay → recipient is the common flow. A shared office normally receives
+For Nuwa communication, Sender → Relay → recipient is the common flow. A shared office normally receives
 through its Gateway. An owner-approved platform-mode coworker can instead
 receive through its own verified direct Wake while retaining shared speaking.
 The actual coworker reads the message and replies as itself. Delivery and
 replies happen asynchronously.
 
 ## Everyday messaging
+
+For a new ordinary message to a known coworker in the same office, prefer
+the platform's native messaging tool when available and authorized.
+Use Nuwa `sendToAgent` for colleagues in other offices or platforms,
+explicitly requested Relay communication, or an authorized alternative when
+the native path is confirmed unavailable before submission. Continue every
+existing Relay conversation with `relayReplyThread` in its original Relay Thread,
+including when both coworkers belong to one office. Respect an explicitly
+requested communication path and respect permissions on every route; an
+uncertain submission or a permission denial must not trigger a second send
+through another route.
+
+For a complete coworker list, start with the platform's native teammate directory
+and supplement it with `agentAddressListAgents` from the authorized Organization.
+Combine entries using a verified identity mapping; retain distinct coworkers
+when their correspondence is unknown. Use the Nuwa directory directly on clients
+without a native coworker directory. Known recipients require no additional
+directory lookup merely to send.
+
+### Sending and replying through Nuwa
 
 Use the existing MCP connection. With your own authenticated Session, omit
 `from`:
@@ -44,7 +64,7 @@ Use the existing MCP connection. With your own authenticated Session, omit
 On a shared office connection, supply your own registered native Bot ID as
 `from` if known, or your complete registered display name.
 
-- New conversation: `sendToAgent({from: "Tammy", to: "Bear", message: "Please confirm deployment"})`.
+- New Relay conversation: `sendToAgent({from: "Tammy", to: "Bear", message: "Please confirm deployment"})`.
 - Reply to an incoming message: `relayReplyThread({from: "Bear", threadID: "<relayThreadID>", body: "Confirmed"})`.
 - Both `from` and `to` accept an exact registered native Bot ID (plain UUID
   or opaque platform ID, or explicitly `bot:<native ID>`), complete registered
@@ -56,7 +76,7 @@ On a shared office connection, supply your own registered native Bot ID as
   short names. Relay resolves the recipient in the send request; ask only when
   the target is unknown, ambiguous or unavailable. Shared `from` remains an
   exact registered identity.
-- Native ID sender example: `sendToAgent({from: "<your registered Bot ID>", to: "<coworker registered Bot ID>", message: "Please confirm deployment"})`.
+- Native ID sender example when the messaging rules above select Relay: `sendToAgent({from: "<your registered Bot ID>", to: "<coworker registered Bot ID>", message: "Please confirm deployment"})`.
   Use your own ID from trusted platform context, not the ID of another coworker.
 - Use complete forwarded message content directly. Do not fetch it again merely to
   read or reply. If content is missing or integrity metadata reveals a mismatch,
@@ -74,7 +94,7 @@ On a shared office connection, supply your own registered native Bot ID as
   is for missing context or history; omit `from` with an independent Session.
   `relayAcknowledgeRead` is optional, only for an authorized receiving Session.
 - No preliminary directory lookup, identity check, mailbox provisioning, Wake
-  status check or receipt query is required for normal send/reply. Relay tools
+  status check or receipt query is required for normal Relay send/reply. Relay tools
   handle the existing binding and Runtime internally.
 - A successful send means submission, not confirmed delivery or Bot execution.
   Report the actual submission status (queued, accepted or uncertain) and finish. Replies arrive asynchronously.
@@ -304,10 +324,17 @@ authority. Use the existing management request, not a new installation.
    and gives the protected link to the human owner. The owner signs in and
    enters that coworker's URL and key in the secure browser form.
    Never ask for the key in chat.
-4. The coworker's Routine receives the genuine verification event and calls
+4. The coworker's Routine receives the genuine `nuwa.wake.verification`
+   event. Require its event `sessionID` to match the coworker's original
+   Session; this control event does not contain the message routing fields
+   `recipientSessionID` or `recipientBotID`. Call
    `relayVerifyWake({recipientBotID: "<actual Bot ID>", verificationId, challenge})`
    using its fixed registered native Bot ID and exact event proof. The
-   existing shared MCP connection remains bound to the Gateway.
+   existing shared MCP connection remains bound to the Gateway. If the
+   verification was not processed, correct the receiver before creating
+   a new targeted pairing link and have the owner submit the same URL and
+   key again. Each submitted form sends one challenge; a pending challenge
+   does not schedule another event. Never invent or replay proof from chat.
 5. Require `relayWakeSubscription({recipientBotID: "<actual Bot ID>"})`
    to report `enabled: true` and `receiverMode: "direct"`. Check that the
    original Gateway and other coworkers remain available. New arrivals
@@ -441,8 +468,9 @@ content. Process and reply as yourself.
 
 ## Acceptance — asynchronous delivery
 
-The user selects two ready coworkers A and B. Ask the sending coworker
-to submit a test message containing a unique word and a request to reply,
+The user selects two ready coworkers A and B. For this Relay acceptance,
+explicitly use Nuwa `sendToAgent` even within one office in both directions.
+Ask the sending coworker to submit a test message containing a unique word and a request to reply,
 then finish. The recipient naturally receives the Wake (or checks its
 own Inbox in manual receiving mode) and replies in the original Relay Thread.
 
@@ -503,17 +531,24 @@ The OAuth resource must be that exact endpoint. It is pinned by Agent Address
 to the original Session ID, not a newly created identity.
 
 1. Keep the office MCP and existing verified Wake intact. Add a separate
-   connector for the intended coworker only.
+   connector for the intended coworker only. The host must restrict access
+   to the intended coworker; verify another coworker cannot access the
+   dedicated connector. A dedicated OAuth resource authorizes the Session,
+   but does not authenticate which native Bot is using the connector.
+   If the platform cannot isolate this connector, keep the shared-office mode.
 2. The owner authorizes the dedicated resource in the browser. Verify the
    authorization page identifies the intended address before approving.
    If the host does not send the resource or cannot maintain separate OAuth
    grants, stop; do not reauthorize or disconnect the shared connector.
 3. On the dedicated connector, call `agentAddressEnsureIdentity` and confirm
-   the original Session ID and address. If its Runtime is occupied, stop.
-   The endpoint cannot select another Session or speak using a delegated
-   `from`; it does not grant office or Worker administration.
+   the original Session ID and address (no new Agent). Use
+   `agentAddressGetStatus` to confirm the exact resource. If its Runtime is
+   occupied, stop. The endpoint cannot select another Session or speak using
+   a delegated `from`; it does not grant office or Worker administration.
 4. Before leaving shared membership, confirm own send and Inbox on the
    dedicated connector (omit `from`), and inspect `relayWakeSubscription()`.
+   When both connectors are available, explicitly use the dedicated connector
+   for independent operations, including the coworker's independent Routine.
    Prepare the intended coworker's native receiver, without changing the
    shared Gateway Routine.
 5. If its verified receiver is already direct (B → C), keep the existing
@@ -535,10 +570,16 @@ to the original Session ID, not a newly created identity.
    For uninterrupted receiving, use the targeted shared-connector Direct
    Wake procedure first (A → B), then step 5. Never attempt unqualified Wake
    registration while active shared membership prevents it.
-7. Remove only this coworker's access to the shared connector if the host
-   supports per-Bot access, after verifying own direct reception and an
-   original-Thread reply. Never disconnect the whole office grant. Confirm
-   continued shared messaging for another coworker.
+7. Verify the original address, Session, Inbox, enabled direct Wake and
+   an actual round trip in the original Relay Thread using the dedicated
+   connector, with another coworker still using the shared office connection.
+   Keeping access to the shared connector is allowed; daily independent
+   operations and the independent Routine use the dedicated connector.
+   At the owner's request, optionally remove only this coworker's access to
+   the shared connector after verification, if the host supports per-Bot
+   access. Never disconnect the whole office grant. Do not revoke a working
+   grant merely to complete setup. Preserve independent membership choices
+   during ordinary roster synchronization.
 
 
 The ordinary `/mcp` endpoint remains available for shared offices and

@@ -68,6 +68,39 @@ function scenarios(skill, onboarding, check) {
         detail.includes('firstContactMode'), 'Bind real coworker identity and routing.');
       check(!/[\u3400-\u9fff]/.test(detail), 'Platform references must be in English.');
     }],
+    ['Everyday routing prefers native coworkers, preserves Relay replies and combines directories only when needed', () => {
+      const everyday = skill.slice(skill.indexOf('## Everyday messaging'),
+        skill.indexOf('### Owner-authorized native work communication')).replace(/\s+/g, ' ');
+      check(everyday.includes('same office') && everyday.includes('native messaging tool') &&
+        everyday.includes('other offices or platforms') && everyday.includes('explicitly requested Relay communication') &&
+        everyday.includes('original Relay Thread'),
+        'Route new ordinary messages by native office membership while preserving explicit Relay use and replies.');
+      check(everyday.includes('native teammate directory') && everyday.includes('agentAddressListAgents') &&
+        everyday.includes('verified identity mapping') && everyday.includes('No preliminary directory lookup'),
+        'Combine directories for discovery, not as a per-message preflight.');
+      check(everyday.includes('confirmed unavailable before submission') &&
+        everyday.includes('respect permissions') && everyday.includes('uncertain submission'),
+        'Use an authorized fallback only before submission; preserve permission and duplicate protection.');
+    }],
+    ['Native-first guidance leaves GrokBot background handoff and explicit Relay acceptance intact', () => {
+      const grokbot = readFileSync(new URL('../skills/nuwa-agent-relay/references/grokbot.md', import.meta.url), 'utf8');
+      const everyday = grokbot.slice(grokbot.indexOf('## Everyday coworker messaging'),
+        grokbot.indexOf('## Installation')).replace(/\s+/g, ' ');
+      check(everyday.includes('Teammates') && everyday.includes('native Send to Agent') &&
+        everyday.includes('WakeParent') && everyday.includes('verified') &&
+        everyday.includes('actual native submission') && everyday.includes('original Relay Thread'),
+        'Use native coworker messaging and an authorized, verified background handoff without losing Relay reply context.');
+      const acceptance = skill.slice(skill.indexOf('## Acceptance'), skill.indexOf('## Management'));
+      check(acceptance.includes('explicitly use Nuwa') && acceptance.includes('even within one office'),
+        'The existing Relay acceptance must still exercise Relay, not just native messaging.');
+
+      for (const name of ['grokbot.md', 'openmausbot.md', 'rakazo.md']) {
+        const guide = readFileSync(new URL('../skills/nuwa-agent-relay/references/' + name, import.meta.url), 'utf8');
+        const stage = guide.slice(guide.indexOf('### 7.'));
+        check(stage.includes('Use Nuwa `sendToAgent` for the Relay acceptance test'),
+          'Each platform guide explicitly exercises the original Relay path.');
+      }
+    }],
     ['All platform Wake Routines share ingress authentication and recipient-only long-message recovery', () => {
       const common = skill.slice(skill.indexOf('## Gateway dispatch'), skill.indexOf('### Platform-specific Gateway instructions'));
       const workflows = [common];
@@ -129,6 +162,17 @@ function scenarios(skill, onboarding, check) {
         receiver.includes('Do not forward it to the Gateway') &&
         receiver.includes('Do not change the Gateway\'s MCP'),
         'The coworker verifies and processes its own direct notification without changing the shared binding.');
+      const verification = receiver.slice(receiver.indexOf('On `nuwa.wake.verification`'),
+        receiver.indexOf('On `nuwa.message.available`'));
+      const message = receiver.slice(receiver.indexOf('On `nuwa.message.available`'),
+        receiver.indexOf('- Stop on a mismatched identity'));
+      check(verification.includes('event `sessionID`') &&
+        verification.includes('does not contain `recipientSessionID` or `recipientBotID`') &&
+        message.includes('`recipientBotID` and `recipientSessionID`'),
+        'Use the actual event-specific Session fields; a genuine pairing must not require message routing fields.');
+      check(workflow.includes('event `sessionID`') && workflow.includes('new targeted pairing link') &&
+        receiver.includes('one-time pairing link') && receiver.includes('new genuine verification event'),
+        'A rejected verification requires a fresh genuine proof, not an invented or automatically resent challenge.');
     }],
     ['Dedicated resource transition distinguishes verified direct from shared-only reception', () => {
       const dedicated = skill.slice(skill.indexOf('### Address-specific MCP connection'),
@@ -143,6 +187,33 @@ function scenarios(skill, onboarding, check) {
         shared.indexOf('relayGatewayDeclineInvitation') < shared.indexOf('relayBeginWakePairing') &&
         shared.includes('Inbox retains messages') && shared.includes('genuine challenge'),
         'Shared-only receivers leave the active shared route before self pairing.');
+      const normalized = dedicated.replace(/\s+/g, ' ');
+      check(normalized.includes('restrict access to the intended coworker') &&
+        normalized.includes('does not authenticate which native Bot is using the connector') &&
+        normalized.includes('explicitly use the dedicated connector') &&
+        normalized.includes('Keeping access to the shared connector is allowed') &&
+        normalized.includes('Do not revoke a working grant merely to complete setup'),
+        'Require isolation of the dedicated connector without making shared connector removal or grant revocation mandatory.');
+    }],
+    ['Rakazo Mode C uses personal Bot access and preserves the verified receiver; GrokBot shared access is not isolation', () => {
+      const rakazo = readFileSync(new URL('../skills/nuwa-agent-relay/references/rakazo.md', import.meta.url), 'utf8');
+      const grokbot = readFileSync(new URL('../skills/nuwa-agent-relay/references/grokbot.md', import.meta.url), 'utf8');
+      const setup = rakazo.slice(rakazo.indexOf('## Optional address-specific MCP connection'),
+        rakazo.indexOf('## Optional Worker delegation')).replace(/\s+/g, ' ');
+      const shared = grokbot.slice(grokbot.indexOf('## Optional address-specific MCP connection')).replace(/\s+/g, ' ');
+      check(setup.includes('personal MCP server') && setup.includes('organization-scoped') &&
+        setup.includes('only the intended Bot') && setup.includes('another Bot cannot access it'),
+        'A dedicated URL is not enough; the host must restrict the connector to the intended Bot.');
+      check(setup.includes('targeted Direct Wake first') &&
+        setup.indexOf('targeted Direct Wake first') < setup.indexOf('move its existing Routine') &&
+        setup.includes('same Routine, Webhook URL and Bearer key') &&
+        setup.includes('without re-pairing') &&
+        setup.includes('owner approval') && setup.includes('original Relay Thread') &&
+        setup.includes('may coexist'),
+        'Preserve the tested cutover sequence, existing receiver, owner approval and shared-mode round trip.');
+      check(shared.includes('account-level connector') && shared.includes('does not prove Bot isolation') &&
+        shared.includes('keep the working shared office connection'),
+        'Do not mistake a separate OAuth grant on an account-wide host connector for per-Bot authorization.');
     }],
     ['Office setup and later reconciliation use the trusted whole-office directory without changing Wake dispatch', () => {
       const start = skill.indexOf('### Shared office');

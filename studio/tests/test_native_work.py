@@ -7,8 +7,10 @@ import os
 import shutil
 import subprocess
 import threading
+from contextlib import ExitStack
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from queue import Empty, Queue
 from uuid import uuid4
 
@@ -219,6 +221,75 @@ class T3CLI:
         return subprocess.CompletedProcess(arguments, 0, json.dumps(value), "")
 
 
+class T3Installation:
+    """A T3 home whose Desktop-owned CLI and background service are updated independently."""
+
+    # The upstream refusal contains local paths that must stay out of Studio logs.
+    REFUSAL = ("[15:21:17.377] ERROR (#1): ServerOwnsDatabaseError: Another T3 Code process, usually a running "
+               "server, owns C:\\Users\\owner\\.t3\\userdata, and this CLI would change its database schema.")
+
+    def __init__(self, root, threadID, peer):
+        self.home = root / "t3-home"
+        self.shim = root / ("t3.cmd" if os.name == "nt" else "t3")
+        self.boundary = T3CLI(threadID, peer)
+        self.cliVersion = None
+        self.serverVersion = None
+        self.refusals = 0
+
+    def _runtime(self, version):
+        return self.home / "runtime" / "versions" / version / ("t3.exe" if os.name == "nt" else "t3")
+
+    def updateDesktop(self, version):
+        self.cliVersion = version
+
+    def startServer(self, version, serviceManaged=True):
+        self.serverVersion = version
+        state = {"version": 1, "pid": os.getpid(), "port": 3773, "origin": "http://127.0.0.1:3773",
+                 "startedAt": "2026-12-12T06:21:36.000Z", "serverVersion": version}
+
+        if serviceManaged:
+            state["serviceManaged"] = True
+            runtime = self._runtime(version)
+            runtime.parent.mkdir(parents=True, exist_ok=True)
+            runtime.touch()
+
+        path = self.home / "userdata" / "server-runtime.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+
+    def run(self, arguments, **kwargs):
+        executable = Path(arguments[0])
+        version = self.cliVersion if executable == self.shim else executable.parent.name
+
+        if version != self.serverVersion:
+            self.refusals += 1
+            return subprocess.CompletedProcess(arguments, 1, "", self.REFUSAL)
+
+        return self.boundary.run(arguments, **kwargs)
+
+
+class InboxWorker:
+    """Own one independent native Inbox service, with no provider or foreground MCP attached."""
+
+    def __init__(self, config, remote, clientFactory):
+        self.service = T3InboxService(config, remote, T3WorkRegistry(config), clientFactory, reconnectDelay=0.05)
+        self.stopEvent = threading.Event()
+        self.thread = threading.Thread(target=self.service.serve, args=(self.stopEvent,), daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+
+        return self
+
+    def __exit__(self, *args):
+        self.stop()
+
+    def stop(self):
+        self.stopEvent.set()
+        self.thread.join(timeout=8)
+        assert not self.thread.is_alive(), "The independent receiver must stop cleanly"
+
+
 class TestNativeWork:
     @staticmethod
     async def waitUntil(predicate):
@@ -419,20 +490,6 @@ class TestNativeWork:
         def clientFactory(target):
             return T3ThreadClient(target, runner=boundary.run)
 
-        def startWorker():
-            background = T3InboxService(config, remote, T3WorkRegistry(config), clientFactory, reconnectDelay=0.05)
-            stop = threading.Event()
-            worker = threading.Thread(target=background.serve, args=(stop,), daemon=True)
-            worker.start()
-
-            return stop, worker
-
-        def stopWorker(workerState):
-            stop, worker = workerState
-            stop.set()
-            worker.join(timeout=8)
-            assert not worker.is_alive(), "The independent receiver must stop cleanly"
-
         registration = T3WorkRegistration(registry, lambda: None, clientFactory)
 
         async def scenario():
@@ -479,9 +536,9 @@ class TestNativeWork:
             assert service.sessions[nativeID]["sessionID"] == started["sessionID"]
 
             # The independent service also survives its own shutdown and catches up from disk.
-            await asyncio.to_thread(stopWorker, workerState[0])
+            await asyncio.to_thread(worker.stop)
             offline = service.receive(nativeID, "Reply received during a Studio restart", kind="reply")
-            workerState[0] = startWorker()
+            workers.enter_context(InboxWorker(config, remote, clientFactory))
             await self.waitUntil(lambda: len(peer.snapshot()) == 2)
             assert peer.snapshot()[1][0] == "t3:" + appThreadID
             assert offline["id"] in peer.snapshot()[1][1]
@@ -513,11 +570,83 @@ class TestNativeWork:
             assert len(peer.snapshot()) == 2
             assert not service.polls
 
-        workerState = [startWorker()]
-        try:
+        with ExitStack() as workers:
+            worker = workers.enter_context(InboxWorker(config, remote, clientFactory))
             asyncio.run(scenario())
-        finally:
-            stopWorker(workerState[0])
+
+
+    def testInboxKeepsReceivingWhenDesktopUpdatesTheCLIAheadOfTheService(self, tmp_path, monkeypatch, caplog):
+        """Regression 2026-12-31: Desktop moved the CLI to 0.1.18 while the service still ran 0.1.15."""
+        monkeypatch.setenv("NUWA_MCP_HOME", str(tmp_path / "nuwa"))
+        nativeID, appThreadID = str(uuid4()), str(uuid4())
+        peer = NativeQueue()
+        t3 = T3Installation(tmp_path, appThreadID, peer)
+        t3.updateDesktop("0.1.15")
+        t3.startServer("0.1.15")
+        monkeypatch.setenv("T3CODE_HOME", str(t3.home))
+        monkeypatch.setenv("T3CODE_THREAD_ID", appThreadID)
+
+        which = shutil.which
+        monkeypatch.setattr("shutil.which", lambda name, *args, **kwargs: str(t3.shim)
+                            if name == "t3" else which(name, *args, **kwargs))
+
+        config = LocalConfig()
+        service = WorkService()
+        remote = RemoteWorkClient(WorkCredentials(), "https://mcp-test.example.com",
+                                  httpx.MockTransport(service.handle), streamConnector=service.connect)
+
+        def clientFactory(target):
+            return T3ThreadClient(target, runner=t3.run)
+
+        async def resume():
+            registration = T3WorkRegistration(T3WorkRegistry(config), lambda: None, clientFactory)
+            studio = StudioMCP(config, workClient=remote, peer=peer, t3Registration=registration).createServer()
+
+            async with MCPClient(studio, client_info=Implementation(name="codex", version="test")) as client:
+                return await self.call(client, nativeID, "agentAddressStartWork", {
+                    "sessionName": "native-inbox-test", "sessionDisplayName": "Native Inbox",
+                })
+
+        async def receive(body, count):
+            message = service.receive(nativeID, body)
+            await self.waitUntil(lambda: len(peer.snapshot()) == count)
+            target, submission = peer.snapshot()[-1]
+            assert target == "t3:" + appThreadID
+            assert message["id"] in submission
+
+        async def scenario():
+            original = await resume()
+
+            t3.updateDesktop("0.1.18")
+            await receive("Sent after Desktop updated itself", 1)
+
+            resumed = await resume()
+            assert resumed["created"] is False, "The original work must also resume during the version gap"
+            assert resumed["sessionID"] == original["sessionID"]
+
+            t3.startServer("0.1.18")
+            await receive("Sent after the service caught up", 2)
+
+            # The owner may instead let Desktop run its own server, which matches the Desktop CLI.
+            t3.updateDesktop("0.1.19")
+            t3.startServer("0.1.19", serviceManaged=False)
+            await receive("Sent while Desktop owns the server", 3)
+
+            assert t3.refusals == 0, "T3 must never be asked to migrate a database another version owns"
+
+            # An actual upstream refusal stays pending and tells the owner why.
+            t3.updateDesktop("0.1.20")
+            refused = service.receive(nativeID, "Sent while T3 refuses the CLI")
+            await self.waitUntil(lambda: "ServerOwnsDatabaseError" in caplog.text)
+            assert len(peer.snapshot()) == 3
+            assert "owner" not in caplog.text, "Local paths from T3 output must not reach Studio logs"
+
+            t3.startServer("0.1.20", serviceManaged=False)
+            await self.waitUntil(lambda: len(peer.snapshot()) == 4)
+            assert refused["id"] in peer.snapshot()[-1][1]
+
+        with InboxWorker(config, remote, clientFactory):
+            asyncio.run(scenario())
 
 
     def testInstalledClaudeRegistrationSurvivesCodexJoiningAndRelease(self, tmp_path, monkeypatch):

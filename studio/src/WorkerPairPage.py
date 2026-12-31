@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class WorkerPairPage:
+    MAX_FORM_BYTES = 16384
     TITLE = "Nuwa Studio — Connect Worker Workbench"
     INTRO = """<h1>Connect your Worker Workbench</h1>
 <p>Authorize workbench access and automatic work completion notifications together.
@@ -189,21 +190,27 @@ button{margin-top:16px;padding:12px 20px;border:1px solid #777;border-radius:6px
 
                 self._respond(page._form())
 
+            def _readForm(self) -> bytes | None:
+                length = self.headers.get("Content-Length", "")
+                if not length.isdecimal() or not 0 < int(length) <= page.MAX_FORM_BYTES:
+                    return None
+
+                self.connection.settimeout(5)
+
+                return self.rfile.read(int(length))
+
             def do_POST(self) -> None:
                 origin = f"http://127.0.0.1:{self.server.server_port}"
-                length = self.headers.get("Content-Length", "")
+                # Windows aborts a connection closed with unread bytes, which would hide a rejection.
+                raw = self._readForm()
 
                 if not self._valid() or self.headers.get("Origin") != origin:
                     self.send_error(403)
                     return
 
-                if (not length.isdecimal() or not 0 < int(length) <= 16384 or
-                        self.headers.get_content_type() != "application/x-www-form-urlencoded"):
+                if raw is None or self.headers.get_content_type() != "application/x-www-form-urlencoded":
                     self.send_error(400)
                     return
-
-                self.connection.settimeout(5)
-                raw = self.rfile.read(int(length))
 
                 try:
                     fields = parse_qs(raw.decode("utf-8"), strict_parsing=True, keep_blank_values=True, max_num_fields=7)

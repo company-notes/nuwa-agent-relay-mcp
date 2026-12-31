@@ -1,7 +1,9 @@
 """Submit a verified external message through T3's public host CLI."""
 
 import json
+import logging
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,17 +12,39 @@ import psutil
 
 from .NativeWorkIdentity import ClaudeHost, NativeWorkIdentity
 from .SessionPeer import PeerSubmissionUncertain, SessionPeer
+from .T3Command import T3Command
 from .T3WorkRegistry import T3BindingError, T3WorkBinding, T3WorkTarget
+
+
+logger = logging.getLogger(__name__)
 
 
 class T3ThreadClient:
     TIMEOUT = 45
+    ERROR_NAME = re.compile(r"\b[A-Z][A-Za-z0-9]*Error\b")
 
     def __init__(self, target: T3WorkTarget, runner=subprocess.run):
         self.target = target
+        self.command = T3Command(target)
         self.runner = runner
 
-    def _invoke(self, operation: str, *arguments: str, message: str | None = None):
+    @classmethod
+    def _result(cls, result) -> dict:
+        if result.returncode != 0:
+            # T3 output can contain local paths and message text; only its error name is safe to report.
+            errorName = cls.ERROR_NAME.search(result.stderr)
+            reason = errorName.group() if errorName else "unspecified error"
+
+            logger.warning("T3 CLI refused the operation (exit=%s, reason=%s)", result.returncode, reason)
+            raise T3BindingError(f"T3 CLI did not confirm the operation ({reason}).")
+
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict):
+            raise T3BindingError("T3 CLI returned an invalid response.")
+
+        return value
+
+    def _invoke(self, executable: str, operation: str, *arguments: str, message: str | None = None):
         environment = os.environ.copy()
         environment.pop("T3CODE_HOME", None)
         if self.target.home is not None:
@@ -29,26 +53,18 @@ class T3ThreadClient:
         stdin = {"stdin": subprocess.DEVNULL} if message is None else {"input": message}
 
         return self.runner(
-            [self.target.executable, "thread", operation, self.target.threadID, *arguments, "--json"],
+            [executable, "thread", operation, self.target.threadID, *arguments, "--json"],
             **stdin, text=True, encoding="utf-8", errors="strict",
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.TIMEOUT, check=False,
             env=environment, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
 
-    @classmethod
-    def _result(cls, result) -> dict:
-        if result.returncode != 0:
-            raise T3BindingError("T3 CLI did not confirm the operation.")
-
-        value = json.loads(result.stdout)
-        if not isinstance(value, dict):
-            raise T3BindingError("T3 CLI returned an invalid response.")
-
-        return value
-
-    def verify(self) -> None:
+    def _verifiedCommand(self) -> str:
+        """Return the executable that just confirmed the exact Thread."""
         try:
-            result = self._result(self._invoke("show", "--messages", "0"))
+            executable = self.command.resolve()
+            result = self._result(self._invoke(executable, "show", "--messages", "0"))
+
             thread = result.get("thread")
             if (not isinstance(thread, dict) or thread.get("threadId") != self.target.threadID or
                     thread.get("archived") is not False):
@@ -56,16 +72,21 @@ class T3ThreadClient:
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             raise T3BindingError("The registered T3 Thread could not be verified.") from error
 
+        return executable
+
+    def verify(self) -> None:
+        self._verifiedCommand()
+
     def send(self, target: str, message: str) -> dict:
         if target != self.target.identity.target:
             raise T3BindingError("Native submission does not match the registered T3 work.")
         if not message or len(message.encode("utf-8")) > SessionPeer.MAX_MESSAGE_BYTES:
             raise ValueError("Native session message exceeds the UTF-8 size limit.")
 
-        self.verify()
+        executable = self._verifiedCommand()
 
         try:
-            value = self._result(self._invoke("send", "-", message=message))
+            value = self._result(self._invoke(executable, "send", "-", message=message))
             if (value.get("threadId") != self.target.threadID or value.get("delivery") not in ("started", "queued") or
                     not isinstance(value.get("messageId"), str) or not value["messageId"] or
                     not isinstance(value.get("runId"), str) or not value["runId"]):
